@@ -45,7 +45,7 @@ struct MadaraSource: MangaSource {
     var mangaPath = "manga"
     var isAdult = false
 
-    func search(_ query: String) async throws -> [SourceManga] {
+    @SoupActor func search(_ query: String) async throws -> [SourceManga] {
         let doc = try await HTTP.document(HTTP.url(baseURL + "/", [("s", query), ("post_type", "wp-manga")]))
         var items = try doc.select("div.c-tabs-item__content, div.page-item-detail, .manga__item").array()
         if items.isEmpty { items = try doc.select("div.post-title").array().compactMap { $0.parent() } }
@@ -61,7 +61,7 @@ struct MadaraSource: MangaSource {
         return out
     }
 
-    func chapters(for manga: SourceManga) async throws -> [SourceChapter] {
+    @SoupActor func chapters(for manga: SourceManga) async throws -> [SourceChapter] {
         let mangaURL = absolute(manga.ref.hasSuffix("/") ? manga.ref : manga.ref + "/", base: baseURL)
         let headers = ["Referer": mangaURL.absoluteString, "X-Requested-With": "XMLHttpRequest"]
         var items: [Element] = []
@@ -93,7 +93,7 @@ struct MadaraSource: MangaSource {
         }
     }
 
-    func pages(for chapter: SourceChapter) async throws -> [Page] {
+    @SoupActor func pages(for chapter: SourceChapter) async throws -> [Page] {
         var url = absolute(chapter.ref, base: baseURL)
         if !chapter.ref.contains("style=") {
             url = HTTP.url(url.absoluteString, [("style", "list")])
@@ -115,7 +115,7 @@ struct ThemesiaSource: MangaSource {
     var mangaPath = "manga"
     var isAdult = false
 
-    func search(_ query: String) async throws -> [SourceManga] {
+    @SoupActor func search(_ query: String) async throws -> [SourceManga] {
         let doc = try await HTTP.document(HTTP.url(baseURL + "/", [("s", query)]))
         var out: [SourceManga] = []
         for a in try doc.select("div.bsx a, div.bs a, .listupd a[href*=/\(mangaPath)/]").array() {
@@ -128,7 +128,7 @@ struct ThemesiaSource: MangaSource {
         return out
     }
 
-    func chapters(for manga: SourceManga) async throws -> [SourceChapter] {
+    @SoupActor func chapters(for manga: SourceManga) async throws -> [SourceChapter] {
         let doc = try await HTTP.document(absolute(manga.ref, base: baseURL))
         var items = try doc.select("#chapterlist li, .eplister li").array()
         if items.isEmpty { items = try doc.select("li:has(a[href*=chapter])").array() }
@@ -141,7 +141,7 @@ struct ThemesiaSource: MangaSource {
         }
     }
 
-    func pages(for chapter: SourceChapter) async throws -> [Page] {
+    @SoupActor func pages(for chapter: SourceChapter) async throws -> [Page] {
         let doc = try await HTTP.document(absolute(chapter.ref, base: baseURL), headers: ["Referer": baseURL + "/"])
         var urls = pagesFromScripts(doc)
         if urls.isEmpty { urls = try doc.select("#readerarea img").array().compactMap(Soup.imageURL) }
@@ -157,7 +157,7 @@ struct NatoSource: MangaSource {
     let name: String
     let defaultBaseURL: String
 
-    func search(_ query: String) async throws -> [SourceManga] {
+    @SoupActor func search(_ query: String) async throws -> [SourceManga] {
         let q = query.lowercased().replacingOccurrences(of: #"[^a-z0-9]+"#, with: "_", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
         let doc = try await HTTP.document(URL(string: "\(baseURL)/search/story/\(q)")!)
@@ -173,7 +173,7 @@ struct NatoSource: MangaSource {
         return out
     }
 
-    func chapters(for manga: SourceManga) async throws -> [SourceChapter] {
+    @SoupActor func chapters(for manga: SourceManga) async throws -> [SourceChapter] {
         let doc = try await HTTP.document(absolute(manga.ref, base: baseURL))
         var rows = try doc.select(".chapter-list .row, ul.row-content-chapter li").array()
         if rows.isEmpty { rows = try doc.select("li:has(a[href*=chapter])").array() }
@@ -187,7 +187,7 @@ struct NatoSource: MangaSource {
         }
     }
 
-    func pages(for chapter: SourceChapter) async throws -> [Page] {
+    @SoupActor func pages(for chapter: SourceChapter) async throws -> [Page] {
         let doc = try await HTTP.document(absolute(chapter.ref, base: baseURL), headers: ["Referer": baseURL + "/"])
         var urls = try doc.select(".container-chapter-reader img").array().compactMap(Soup.imageURL)
         if urls.isEmpty { urls = pagesFromScripts(doc) }
@@ -202,7 +202,7 @@ extension MadaraSource: TagBrowsable {
     // Madara's advanced search ANDs several genres (op=1) and lists genres on each result.
     var tagCapabilities: TagCapabilities { .init(include: .multiple, exclude: false, resultsListTags: true) }
 
-    func fetchTags() async throws -> [SourceTag] {
+    @SoupActor func fetchTags() async throws -> [SourceTag] {
         let doc = try await HTTP.document(HTTP.url(baseURL + "/", [("s", ""), ("post_type", "wp-manga")]))
         var tags: [SourceTag] = []
         for box in try doc.select("div.checkbox-group div.checkbox, .genres-filter .checkbox").array() {
@@ -221,7 +221,7 @@ extension MadaraSource: TagBrowsable {
         return TagParse.dedupe(tags)
     }
 
-    func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int) async throws -> [BrowseHit] {
+    @SoupActor func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int) async throws -> [BrowseHit] {
         let order: String
         switch sort {
         case .latest: order = "latest"
@@ -254,7 +254,7 @@ extension ThemesiaSource: TagBrowsable {
     // The /manga/ filter page takes genre[]=id to include and genre[]=-id to exclude.
     var tagCapabilities: TagCapabilities { .init(include: .multiple, exclude: true, resultsListTags: false) }
 
-    func fetchTags() async throws -> [SourceTag] {
+    @SoupActor func fetchTags() async throws -> [SourceTag] {
         let doc = try await HTTP.document(URL(string: "\(baseURL)/\(mangaPath)/")!)
         var tags: [SourceTag] = []
         for li in try doc.select("ul.genrez li, .dropdown-menu.c4 li").array() {
@@ -270,7 +270,7 @@ extension ThemesiaSource: TagBrowsable {
         return TagParse.dedupe(tags)
     }
 
-    func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int) async throws -> [BrowseHit] {
+    @SoupActor func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int) async throws -> [BrowseHit] {
         let order: String
         switch sort {
         case .latest: order = "update"
@@ -297,7 +297,7 @@ extension NatoSource: TagBrowsable {
     // One genre per listing page, no exclusions, no genres on the cards.
     var tagCapabilities: TagCapabilities { .init(include: .single, exclude: false, resultsListTags: false) }
 
-    func fetchTags() async throws -> [SourceTag] {
+    @SoupActor func fetchTags() async throws -> [SourceTag] {
         let doc = try await HTTP.document(URL(string: baseURL + "/")!)
         var tags: [SourceTag] = []
         for a in try doc.select("a[href*=/genre/], a[href*=/genre-]").array() {
@@ -312,7 +312,7 @@ extension NatoSource: TagBrowsable {
         return TagParse.dedupe(tags)
     }
 
-    func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int) async throws -> [BrowseHit] {
+    @SoupActor func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int) async throws -> [BrowseHit] {
         let type: String
         switch sort {
         case .latest: type = "latest"

@@ -28,6 +28,12 @@ extension MangaSource {
     var imageHeaders: [String: String] { ["Referer": baseURL + "/"] }
 }
 
+/// SwiftSoup is not safe to use from several threads at once, so all HTML parsing and reading
+/// runs on this one serial actor. Network waits still overlap, so sources load in parallel.
+@globalActor actor SoupActor {
+    static let shared = SoupActor()
+}
+
 /// Global options sources read (set from settings by the store).
 enum SourceConfig {
     static var language = "en"
@@ -106,8 +112,14 @@ enum HTTP {
         return String(decoding: d, as: UTF8.self)
     }
 
-    static func document(_ url: URL, method: String = "GET", body: Data? = nil, headers: [String: String] = [:]) async throws -> Document {
-        let html = try await string(url, method: method, body: body, headers: headers)
+    @SoupActor static func document(_ url: URL, method: String = "GET", body: Data? = nil, headers: [String: String] = [:]) async throws -> Document {
+        let html: String
+        do {
+            html = try await string(url, method: method, body: body, headers: headers)
+        } catch HTTPError.status(let code, _) where (code == 403 || code == 503 || code == 429) && method == "GET" {
+            // The site wants a real browser: load the page in a hidden web view instead.
+            html = try await WebFetcher.shared.html(url)
+        }
         return try SwiftSoup.parse(html, url.absoluteString)
     }
 
