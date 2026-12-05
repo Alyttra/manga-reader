@@ -17,6 +17,8 @@ final class DiscoverModel {
     var include: Set<String> = [] { didSet { saveFilters() } }
     var exclude: Set<String> = [] { didSet { saveFilters() } }
     var sort: BrowseSort = .popular { didSet { saveFilters() } }
+    /// Content ratings to show. Only ratings turned on in Settings › Content count.
+    var ratings: Set<ContentRating> = [.safe, .suggestive] { didSet { saveFilters() } }
 
     // Results
     private(set) var results: [ChapterService.SearchResult] = []
@@ -35,7 +37,17 @@ final class DiscoverModel {
     private var seen: [SourceID: Set<String>] = [:]
     private var exhausted: Set<SourceID> = []
     private var malPage = 0
-    private var allowAdult = false
+    private var allowedRatings: Set<ContentRating> = [.safe, .suggestive]
+
+    /// The ratings actually used: the chosen ones that Settings allows (all allowed ones if none are chosen).
+    var effectiveRatings: Set<ContentRating> {
+        let r = ratings.intersection(allowedRatings)
+        return r.isEmpty ? allowedRatings : r
+    }
+
+    func toggle(_ r: ContentRating) {
+        if ratings.contains(r) { ratings.remove(r) } else { ratings.insert(r) }
+    }
     private var generation = 0
 
     init() { loadFilters() }
@@ -112,13 +124,15 @@ final class DiscoverModel {
         var exclude: [SourceTag]
         var postInclude: Set<String>
         var postExclude: Set<String>
+        /// Ratings to keep when the app rates results from their genres; nil = no check.
+        var postRatings: Set<ContentRating>?
     }
 
     /// Starts a fresh browse with the current tags and sort.
-    func reload(sources: [SourceID], allowAdult: Bool) async {
+    func reload(sources: [SourceID], allowed: Set<ContentRating>) async {
         generation += 1
         self.sources = sources
-        self.allowAdult = allowAdult
+        self.allowedRatings = allowed
         results = []
         rated = []
         failures = [:]
@@ -152,7 +166,7 @@ final class DiscoverModel {
                     skipped[id] = "Its tag list didn't load."
                     continue
                 }
-                switch plan(src.tagCapabilities, catalog: catalog) {
+                switch plan(src.tagCapabilities, catalog: catalog, adultSite: src.isAdult) {
                 case .success(let p): plans[id] = p
                 case .failure(let reason): skipped[id] = reason.message
                 }
@@ -164,7 +178,7 @@ final class DiscoverModel {
 
     private struct SkipReason: Error { var message: String }
 
-    private func plan(_ caps: TagCapabilities, catalog: [SourceTag]) -> Result<Plan, SkipReason> {
+    private func plan(_ caps: TagCapabilities, catalog: [SourceTag], adultSite: Bool) -> Result<Plan, SkipReason> {
         let byKey = Dictionary(catalog.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         var inc: [SourceTag] = []
         for k in include.sorted() {
@@ -186,7 +200,27 @@ final class DiscoverModel {
                 return .failure(SkipReason(message: "Can't leave out tags."))
             }
         }
-        return .success(Plan(include: inc, exclude: caps.exclude ? exc : [], postInclude: postInclude, postExclude: postExclude))
+        var serverExclude = caps.exclude ? exc : []
+
+        // Content ratings. MangaDex rates titles itself; elsewhere a title is rated from its genres.
+        var postRatings: Set<ContentRating>?
+        let eff = effectiveRatings
+        let hidden = ContentRating.allCases.filter { !eff.contains($0) }
+        if !caps.serverRatings && !hidden.isEmpty {
+            let hiddenKeys = hidden.reduce(into: Set<String>()) { $0.formUnion($1.tagKeys) }
+            if caps.resultsListTags {
+                postRatings = eff
+            } else if !eff.contains(.safe) && !adultSite {
+                return .failure(SkipReason(message: "Can't pick out \(eff.sorted().map(\.label).joined(separator: "/")) titles."))
+            } else if caps.exclude && eff.contains(.safe) {
+                let ratingTags = catalog.filter { hiddenKeys.contains($0.key) }
+                serverExclude += ratingTags.filter { t in !serverExclude.contains { $0.value == t.value } }
+            } else if adultSite && hidden.contains(.pornographic) {
+                return .failure(SkipReason(message: "Mostly 18+ titles, and it can't leave them out."))
+            }
+        }
+        return .success(Plan(include: inc, exclude: serverExclude, postInclude: postInclude, postExclude: postExclude,
+                             postRatings: postRatings))
     }
 
     /// Fetches the next page from every site that still has more.
@@ -205,12 +239,14 @@ final class DiscoverModel {
     private func loadSources(_ gen: Int) async {
         let active = sources.filter { plans[$0] != nil && !exhausted.contains($0) }
         let sort = self.sort
+        let ratingNames = effectiveRatings.sorted().map(\.rawValue)
         // Each site's page is added to the grid as soon as it arrives.
         let jobs: [Task<Void, Never>] = active.map { id in
             let p = plans[id]!
             let page = (pages[id] ?? 0) + 1
             return Task {
-                let r = await DiscoverFetch.browse(id, include: p.include, exclude: p.exclude, sort: sort, page: page)
+                let r = await DiscoverFetch.browse(id, include: p.include, exclude: p.exclude, sort: sort, page: page,
+                                                   ratings: ratingNames)
                 guard gen == self.generation else { return }
                 switch r {
                 case .success(let hits):
@@ -234,6 +270,7 @@ final class DiscoverModel {
     private func keep(_ h: BrowseHit, _ p: Plan) -> Bool {
         guard let names = h.tagNames else { return true }
         let keys = Set(names.map(TagMerger.key))
+        if let allowed = p.postRatings, !allowed.contains(ContentRating.from(tagKeys: keys)) { return false }
         return p.postInclude.isSubset(of: keys) && p.postExclude.isDisjoint(with: keys)
     }
 
@@ -242,7 +279,7 @@ final class DiscoverModel {
         let inc = include.compactMap { byKey[$0] }
         let exc = exclude.compactMap { byKey[$0] }
         do {
-            let page = try await DiscoverFetch.rated(include: inc, exclude: exc, page: malPage + 1, sfw: !allowAdult)
+            let page = try await DiscoverFetch.rated(include: inc, exclude: exc, page: malPage + 1, sfw: effectiveRatings.isDisjoint(with: [.erotica, .pornographic]))
             guard gen == generation else { return }
             malPage += 1
             let known = Set(rated.map(\.malID))
@@ -280,6 +317,7 @@ final class DiscoverModel {
         d.set(Array(include), forKey: "discover.include")
         d.set(Array(exclude), forKey: "discover.exclude")
         d.set(sort.rawValue, forKey: "discover.sort")
+        d.set(ratings.map(\.rawValue), forKey: "discover.ratings")
     }
 
     private func loadFilters() {
@@ -287,6 +325,7 @@ final class DiscoverModel {
         include = Set(d.stringArray(forKey: "discover.include") ?? [])
         exclude = Set(d.stringArray(forKey: "discover.exclude") ?? [])
         sort = d.string(forKey: "discover.sort").flatMap(BrowseSort.init(rawValue:)) ?? .popular
+        if let r = d.stringArray(forKey: "discover.ratings") { ratings = Set(r.compactMap(ContentRating.init(rawValue:))) }
     }
 }
 
@@ -322,11 +361,12 @@ enum DiscoverFetch {
         }
     }
 
-    static func browse(_ id: SourceID, include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int) async -> Result<[BrowseHit], Error> {
+    static func browse(_ id: SourceID, include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int,
+                       ratings: [String]) async -> Result<[BrowseHit], Error> {
         guard let src = SourceRegistry.source(id) as? any TagBrowsable else { return .success([]) }
         do {
             return .success(try await withTimeout(timeout) {
-                try await src.browse(include: include, exclude: exclude, sort: sort, page: page)
+                try await src.browse(include: include, exclude: exclude, sort: sort, page: page, ratings: ratings)
             })
         } catch {
             return .failure(error)

@@ -26,9 +26,9 @@ struct SettingsView: View {
                     Picker("Chapter language (MangaDex)", selection: $store.settings.language) {
                         ForEach(languages, id: \.0) { Text($0.1).tag($0.0) }
                     }
-                    Toggle("Show suggestive titles", isOn: $store.settings.showSuggestive)
-                    Toggle("Show erotica", isOn: $store.settings.showErotica)
-                    Toggle("Show adult titles", isOn: $store.settings.showPornographic)
+                    Toggle("Show ecchi titles", isOn: $store.settings.showSuggestive)
+                    Toggle("Show mature titles", isOn: $store.settings.showErotica)
+                    Toggle("Show R18 titles", isOn: $store.settings.showPornographic)
                     Toggle("Data saver (smaller MangaDex images)", isOn: $store.settings.dataSaver)
                 }
 

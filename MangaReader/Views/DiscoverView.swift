@@ -11,11 +11,19 @@ struct DiscoverView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 18)]
     private var enabled: [SourceID] { store.settings.enabledOrder }
-    private var allowAdult: Bool { store.settings.showErotica || store.settings.showPornographic }
+    private var allowedRatings: Set<ContentRating> {
+        var r: Set<ContentRating> = [.safe]
+        if store.settings.showSuggestive { r.insert(.suggestive) }
+        if store.settings.showErotica { r.insert(.erotica) }
+        if store.settings.showPornographic { r.insert(.pornographic) }
+        return r
+    }
+    @State private var ratingLocked: ContentRating?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                ratingBar
                 filterBar
                 notes
                 if model.sort == .rating { ratedGrid } else { sourceGrid }
@@ -43,6 +51,7 @@ struct DiscoverView: View {
             TagPickerSheet(model: model, sources: enabled)
         }
         .onChange(of: model.sort) { _, _ in Task { await reload() } }
+        .onChange(of: allowedRatings) { _, _ in Task { await reload() } }
         .task {
             // Tags and results load side by side; each site shows up as soon as it answers.
             if model.tags.isEmpty && !model.loadingTags { model.startTags(sources: enabled) }
@@ -72,10 +81,41 @@ struct DiscoverView: View {
     }
 
     private func reload() async {
-        await model.reload(sources: enabled, allowAdult: allowAdult)
+        await model.reload(sources: enabled, allowed: allowedRatings)
     }
 
     // MARK: Pieces
+
+    /// Safe / Suggestive / Erotica / Pornographic. Ratings turned off in Settings show a lock.
+    private var ratingBar: some View {
+        HStack(spacing: 6) {
+            Text("Content").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            ForEach(ContentRating.allCases) { r in
+                let allowed = allowedRatings.contains(r)
+                let on = allowed && model.effectiveRatings.contains(r)
+                Button {
+                    if allowed { model.toggle(r); Task { await reload() } } else { ratingLocked = r }
+                } label: {
+                    HStack(spacing: 4) {
+                        if !allowed { Image(systemName: "lock.fill").font(.caption2) }
+                        Text(r.label)
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(on ? Color.accentColor : Color(.secondarySystemFill), in: Capsule())
+                    .foregroundStyle(on ? .white : (allowed ? .primary : .secondary))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(r.detail)
+            }
+        }
+        .alert("\(ratingLocked?.label ?? "This rating") is turned off",
+               isPresented: Binding(get: { ratingLocked != nil }, set: { if !$0 { ratingLocked = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Turn it on first in Settings › Language and content. \(ratingLocked?.detail ?? "")")
+        }
+    }
 
     @ViewBuilder private var filterBar: some View {
         if model.include.isEmpty && model.exclude.isEmpty {
