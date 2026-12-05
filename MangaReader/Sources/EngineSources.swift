@@ -195,3 +195,147 @@ struct NatoSource: MangaSource {
         return urls.map { Page(url: $0, headers: imageHeaders) }
     }
 }
+
+// MARK: - Tag browsing
+
+extension MadaraSource: TagBrowsable {
+    // Madara's advanced search ANDs several genres (op=1) and lists genres on each result.
+    var tagCapabilities: TagCapabilities { .init(include: .multiple, exclude: false, resultsListTags: true) }
+
+    func fetchTags() async throws -> [SourceTag] {
+        let doc = try await HTTP.document(HTTP.url(baseURL + "/", [("s", ""), ("post_type", "wp-manga")]))
+        var tags: [SourceTag] = []
+        for box in try doc.select("div.checkbox-group div.checkbox, .genres-filter .checkbox").array() {
+            guard let input = try box.select("input").first(), let value = try? input.attr("value"), !value.isEmpty else { continue }
+            let name = TagParse.cleanName(Soup.text(box, "label") ?? value)
+            tags.append(SourceTag(source: id, value: value, name: name))
+        }
+        if tags.isEmpty {
+            // Fall back to the genre menu that every Madara page links to.
+            let home = try await HTTP.document(URL(string: baseURL + "/")!)
+            for a in try home.select("a[href*=/manga-genre/]").array() {
+                guard let slug = TagParse.slug(after: "/manga-genre/", in: try a.attr("href")) else { continue }
+                tags.append(SourceTag(source: id, value: slug, name: TagParse.cleanName((try? a.text()) ?? slug)))
+            }
+        }
+        return TagParse.dedupe(tags)
+    }
+
+    func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int) async throws -> [BrowseHit] {
+        let order: String
+        switch sort {
+        case .latest: order = "latest"
+        case .newest: order = "new-manga"
+        default: order = "views"
+        }
+        var q: [(String, String)] = [("s", ""), ("post_type", "wp-manga"), ("op", "1"), ("m_orderby", order)]
+        q += include.map { ("genre[]", $0.value) }
+        let base = baseURL + (page > 1 ? "/page/\(page)/" : "/")
+        let doc = try await HTTP.document(HTTP.url(base, q))
+        var out: [BrowseHit] = []
+        for item in try doc.select("div.c-tabs-item__content, div.page-item-detail, .manga__item").array() {
+            guard let a = try item.select(".post-title a, h3 a, h4 a, a[href*=/\(mangaPath)/]").first() else { continue }
+            let ref = path(of: try a.attr("abs:href"), base: baseURL)
+            guard !ref.isEmpty, !out.contains(where: { $0.manga.ref == ref }) else { continue }
+            let title = (try? a.text()).flatMap { $0.isEmpty ? nil : $0 } ?? (try? a.attr("title")) ?? ref
+            var genres = try item.select(".mg_genres a, .genres a, a[href*=/manga-genre/]").array().compactMap { try? $0.text() }
+            if genres.isEmpty, let line = Soup.text(item, ".mg_genres .summary-content") {
+                genres = line.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            }
+            out.append(BrowseHit(manga: SourceManga(source: id, ref: ref, title: title,
+                                                    coverURL: try item.select("img").first().flatMap(Soup.imageURL)),
+                                 tagNames: genres.isEmpty ? nil : genres))
+        }
+        return out
+    }
+}
+
+extension ThemesiaSource: TagBrowsable {
+    // The /manga/ filter page takes genre[]=id to include and genre[]=-id to exclude.
+    var tagCapabilities: TagCapabilities { .init(include: .multiple, exclude: true, resultsListTags: false) }
+
+    func fetchTags() async throws -> [SourceTag] {
+        let doc = try await HTTP.document(URL(string: "\(baseURL)/\(mangaPath)/")!)
+        var tags: [SourceTag] = []
+        for li in try doc.select("ul.genrez li, .dropdown-menu.c4 li").array() {
+            guard let input = try li.select("input").first(), let value = try? input.attr("value"), !value.isEmpty else { continue }
+            tags.append(SourceTag(source: id, value: value, name: TagParse.cleanName(Soup.text(li, "label") ?? value)))
+        }
+        if tags.isEmpty {
+            for a in try doc.select("a[href*=/genres/]").array() {
+                guard let slug = TagParse.slug(after: "/genres/", in: try a.attr("href")) else { continue }
+                tags.append(SourceTag(source: id, value: slug, name: TagParse.cleanName((try? a.text()) ?? slug)))
+            }
+        }
+        return TagParse.dedupe(tags)
+    }
+
+    func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int) async throws -> [BrowseHit] {
+        let order: String
+        switch sort {
+        case .latest: order = "update"
+        case .newest: order = "latest"
+        default: order = "popular"
+        }
+        var q: [(String, String)] = [("page", String(page)), ("order", order), ("status", ""), ("type", "")]
+        q += include.map { ("genre[]", $0.value) }
+        q += exclude.map { ("genre[]", "-" + $0.value) }
+        let doc = try await HTTP.document(HTTP.url("\(baseURL)/\(mangaPath)/", q))
+        var out: [BrowseHit] = []
+        for a in try doc.select("div.bsx a, div.bs a, .listupd a[href*=/\(mangaPath)/]").array() {
+            let ref = path(of: try a.attr("abs:href"), base: baseURL)
+            guard !ref.isEmpty, !out.contains(where: { $0.manga.ref == ref }) else { continue }
+            let title = Soup.text(a, ".tt") ?? (try? a.attr("title")).flatMap { $0.isEmpty ? nil : $0 } ?? ((try? a.text()) ?? ref)
+            out.append(BrowseHit(manga: SourceManga(source: id, ref: ref, title: title,
+                                                    coverURL: try a.select("img").first().flatMap(Soup.imageURL))))
+        }
+        return out
+    }
+}
+
+extension NatoSource: TagBrowsable {
+    // One genre per listing page, no exclusions, no genres on the cards.
+    var tagCapabilities: TagCapabilities { .init(include: .single, exclude: false, resultsListTags: false) }
+
+    func fetchTags() async throws -> [SourceTag] {
+        let doc = try await HTTP.document(URL(string: baseURL + "/")!)
+        var tags: [SourceTag] = []
+        for a in try doc.select("a[href*=/genre/], a[href*=/genre-]").array() {
+            let href = try a.attr("href")
+            let slug = TagParse.slug(after: "/genre/", in: href)
+                ?? href.range(of: #"/genre-[^/?#]+"#, options: .regularExpression).map { String(href[$0].dropFirst()) }
+            guard let slug, slug != "all" else { continue }
+            let name = TagParse.cleanName((try? a.text()) ?? slug)
+            guard !name.isEmpty, name.lowercased() != "all" else { continue }
+            tags.append(SourceTag(source: id, value: slug, name: name))
+        }
+        return TagParse.dedupe(tags)
+    }
+
+    func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int) async throws -> [BrowseHit] {
+        let type: String
+        switch sort {
+        case .latest: type = "latest"
+        case .newest: type = "newest"
+        default: type = "topview"
+        }
+        let url: URL
+        if let tag = include.first {
+            let p = tag.value.hasPrefix("genre-") ? "/\(tag.value)" : "/genre/\(tag.value)"
+            url = HTTP.url(baseURL + p, [("type", type), ("page", String(page))])
+        } else {
+            url = HTTP.url(baseURL + "/genre/all", [("type", type), ("page", String(page))])
+        }
+        let doc = try await HTTP.document(url)
+        var out: [BrowseHit] = []
+        for item in try doc.select(".list-truyen-item-wrap, .content-genres-item, .list-comic-item-wrap, .story_item, .list-story-item").array() {
+            guard let a = try item.select("h3 a, a.genres-item-name, a.list-story-item, a[href*=/manga/]").first() else { continue }
+            let ref = path(of: try a.attr("abs:href"), base: baseURL)
+            guard !ref.isEmpty, !out.contains(where: { $0.manga.ref == ref }) else { continue }
+            let title = (try? a.attr("title")).flatMap { $0.isEmpty ? nil : $0 } ?? (try? a.text()) ?? ref
+            out.append(BrowseHit(manga: SourceManga(source: id, ref: ref, title: title,
+                                                    coverURL: try item.select("img").first().flatMap(Soup.imageURL))))
+        }
+        return out
+    }
+}

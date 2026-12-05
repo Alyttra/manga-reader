@@ -65,3 +65,64 @@ struct WeebCentralSource: MangaSource {
         return id.isEmpty ? nil : id
     }
 }
+
+// MARK: - Tag browsing
+
+extension WeebCentralSource: TagBrowsable {
+    // /search/data takes repeated included_tag / excluded_tag parameters.
+    var tagCapabilities: TagCapabilities { .init(include: .multiple, exclude: true, resultsListTags: false) }
+
+    private static let knownTags = [
+        "Action", "Adult", "Adventure", "Comedy", "Doujinshi", "Drama", "Ecchi", "Fantasy", "Gender Bender", "Harem",
+        "Hentai", "Historical", "Horror", "Isekai", "Josei", "Lolicon", "Martial Arts", "Mature", "Mecha", "Mystery",
+        "Psychological", "Romance", "School Life", "Sci-fi", "Seinen", "Shotacon", "Shoujo", "Shoujo Ai", "Shounen",
+        "Shounen Ai", "Slice of Life", "Smut", "Sports", "Supernatural", "Tragedy", "Yaoi", "Yuri",
+    ]
+
+    func fetchTags() async throws -> [SourceTag] {
+        var names: [String] = []
+        if let doc = try? await HTTP.document(URL(string: baseURL + "/search")!) {
+            for input in (try? doc.select("input[name=included_tag]").array()) ?? [] {
+                if let v = try? input.attr("value"), !v.isEmpty { names.append(v) }
+            }
+        }
+        if names.isEmpty { names = Self.knownTags }
+        return TagParse.dedupe(names.map { SourceTag(source: id, value: $0, name: $0) })
+    }
+
+    func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int) async throws -> [BrowseHit] {
+        let limit = 32
+        let sortName: String
+        switch sort {
+        case .latest: sortName = "Latest Updates"
+        case .newest: sortName = "Recently Added"
+        default: sortName = "Popularity"
+        }
+        var q: [(String, String)] = [
+            ("limit", String(limit)), ("offset", String((page - 1) * limit)),
+            ("author", ""), ("text", ""), ("sort", sortName), ("order", "Descending"),
+            ("official", "Any"), ("anime", "Any"), ("adult", "Any"), ("display_mode", "Full Display"),
+        ]
+        q += include.map { ("included_tag", $0.value) }
+        q += exclude.map { ("excluded_tag", $0.value) }
+        let doc = try await HTTP.document(HTTP.url(baseURL + "/search/data", q),
+                                          headers: ["Referer": baseURL + "/search", "HX-Request": "true"])
+        var order: [String] = []
+        var found: [String: SourceManga] = [:]
+        for a in try doc.select("a[href*=/series/]").array() {
+            guard let href = try? a.attr("abs:href"), let ref = seriesRef(href) else { continue }
+            var m = found[ref] ?? SourceManga(source: id, ref: ref, title: "")
+            if found[ref] == nil { order.append(ref) }
+            let text = (try? a.text())?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if m.title.isEmpty, !text.isEmpty, text.count < 200 { m.title = text }
+            if m.coverURL == nil, let img = try? a.select("img").first() {
+                m.coverURL = Soup.imageURL(img)
+                if m.title.isEmpty, let alt = try? img.attr("alt"), !alt.isEmpty {
+                    m.title = alt.replacingOccurrences(of: " cover", with: "")
+                }
+            }
+            found[ref] = m
+        }
+        return order.compactMap { found[$0] }.filter { !$0.title.isEmpty }.map { BrowseHit(manga: $0) }
+    }
+}

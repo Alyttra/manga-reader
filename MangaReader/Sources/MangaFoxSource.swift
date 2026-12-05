@@ -70,3 +70,46 @@ struct MangaFoxSource: MangaSource {
         return (s?.isEmpty ?? true) ? nil : s
     }
 }
+
+// MARK: - Tag browsing
+
+extension MangaFoxSource: TagBrowsable {
+    // Genre directory pages: fanfox.net/directory/<genre>/ (one genre at a time).
+    var tagCapabilities: TagCapabilities { .init(include: .single, exclude: false, resultsListTags: false) }
+
+    func fetchTags() async throws -> [SourceTag] {
+        let doc = try await HTTP.document(URL(string: baseURL + "/directory/")!, headers: cookie)
+        var tags: [SourceTag] = []
+        for a in try doc.select("a[href*=/directory/]").array() {
+            guard let slug = TagParse.slug(after: "/directory/", in: try a.attr("href")),
+                  !slug.hasSuffix(".htm"), !["completed", "updated", "new", "ongoing"].contains(slug) else { continue }
+            let name = TagParse.cleanName((try? a.attr("title")).flatMap { $0.isEmpty ? nil : $0 } ?? (try? a.text()) ?? slug)
+            guard !name.isEmpty, name.lowercased() != "all" else { continue }
+            tags.append(SourceTag(source: id, value: slug, name: name))
+        }
+        return TagParse.dedupe(tags)
+    }
+
+    func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int) async throws -> [BrowseHit] {
+        let dir = include.first.map { "/directory/\($0.value)/" } ?? "/directory/"
+        let suffix: String
+        switch sort {
+        case .latest: suffix = "?latest"
+        case .newest: suffix = "?news"
+        default: suffix = ""
+        }
+        let url = URL(string: baseURL + dir + (page > 1 ? "\(page).html" : "") + suffix)!
+        let doc = try await HTTP.document(url, headers: cookie)
+        var out: [BrowseHit] = []
+        var items = try doc.select("ul.manga-list-1-list > li").array()
+        if items.isEmpty { items = try doc.select("li:has(a[href*=/manga/]:has(img))").array() }
+        for li in items {
+            guard let a = try li.select("a[href*=/manga/]").first(), let ref = slug(try a.attr("href")) else { continue }
+            guard !out.contains(where: { $0.manga.ref == ref }) else { continue }
+            let title = Soup.text(li, ".manga-list-1-item-title a") ?? (try? a.attr("title")).flatMap { $0.isEmpty ? nil : $0 } ?? ref
+            out.append(BrowseHit(manga: SourceManga(source: id, ref: ref, title: title,
+                                                    coverURL: try li.select("img").first().flatMap(Soup.imageURL))))
+        }
+        return out
+    }
+}
