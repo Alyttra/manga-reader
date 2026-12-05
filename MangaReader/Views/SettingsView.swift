@@ -78,6 +78,13 @@ struct SourcesSettingsView: View {
     @State private var browsing: BrowseTarget?
     @State private var editingAddress: SourceID?
     @State private var addressText = ""
+    @State private var shareFile: ShareFile?
+    @State private var capturing: SourceID?
+
+    struct ShareFile: Identifiable {
+        let url: URL
+        var id: String { url.absoluteString }
+    }
 
     enum Health { case ok(Int), failed(String) }
 
@@ -126,6 +133,9 @@ struct SourcesSettingsView: View {
         .sheet(item: $browsing) { t in
             SiteBrowserView(source: t.source, url: t.url)
         }
+        .sheet(item: $shareFile) { f in
+            ActivityView(items: [f.url])
+        }
         .alert("Site address", isPresented: Binding(get: { editingAddress != nil }, set: { if !$0 { editingAddress = nil } })) {
             TextField("https://example.com", text: $addressText)
                 .textInputAutocapitalization(.never)
@@ -162,6 +172,9 @@ struct SourcesSettingsView: View {
                         Text(host + (store.settings.domainOverrides[id] != nil ? " (custom)" : ""))
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    if capturing == id {
+                        Text("Fetching a test page…").font(.caption).foregroundStyle(.secondary)
+                    }
                     switch health[id] {
                     case .ok(let n): Text("Working (\(n) results)").font(.caption).foregroundStyle(.green)
                     case .failed(let e): Text(e).font(.caption).foregroundStyle(.red).lineLimit(3)
@@ -181,12 +194,35 @@ struct SourcesSettingsView: View {
                     if store.settings.domainOverrides[id] != nil {
                         Button("Use built-in address") { store.settings.domainOverrides[id] = nil }
                     }
+                    Button {
+                        Task { await captureDebugPage(id) }
+                    } label: { Label("Save test page for Claude", systemImage: "ladybug") }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.title3)
                 }
                 .buttonStyle(.borderless)
             }
         }
+    }
+
+    /// Runs a search and saves the raw page the site sent back, so it can be shared for debugging.
+    private func captureDebugPage(_ id: SourceID) async {
+        guard let src = SourceRegistry.source(id), let host = URL(string: src.baseURL)?.host else { return }
+        capturing = id
+        defer { capturing = nil }
+        var note = ""
+        do {
+            let r = try await src.search("one piece")
+            note = "results: \(r.count)"
+        } catch {
+            note = "error: \(error.localizedDescription)"
+        }
+        let page = await HTTP.lastPage(host: host)
+        let body = page?.1 ?? "(no page was received)"
+        let header = "<!-- source: \(id)\n url: \(page?.0.absoluteString ?? src.baseURL)\n \(note) -->\n"
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(id)-test-page.html")
+        try? (header + body).write(to: file, atomically: true, encoding: .utf8)
+        shareFile = ShareFile(url: file)
     }
 
     private func saveAddress(_ id: SourceID, _ text: String) {
@@ -288,4 +324,12 @@ struct DownloadsView: View {
             .navigationTitle("Downloads")
         }
     }
+}
+
+struct ActivityView: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }

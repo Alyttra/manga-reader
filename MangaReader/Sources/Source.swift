@@ -112,6 +112,11 @@ enum HTTP {
         return String(decoding: d, as: UTF8.self)
     }
 
+    /// The last page fetched from each site, kept so a user can send it for debugging.
+    @SoupActor static var lastPages: [String: (URL, String)] = [:]
+
+    @SoupActor static func lastPage(host: String) -> (URL, String)? { lastPages[host] }
+
     @SoupActor static func document(_ url: URL, method: String = "GET", body: Data? = nil, headers: [String: String] = [:]) async throws -> Document {
         let html: String
         do {
@@ -120,6 +125,7 @@ enum HTTP {
             // The site wants a real browser: load the page in a hidden web view instead.
             html = try await WebFetcher.shared.html(url)
         }
+        lastPages[url.host ?? ""] = (url, html)
         return try SwiftSoup.parse(html, url.absoluteString)
     }
 
@@ -201,11 +207,6 @@ enum SourceRegistry {
         MadaraSource(id: "mangaread", name: "MangaRead", defaultBaseURL: "https://www.mangaread.org"),
         MadaraSource(id: "toonily", name: "Toonily", defaultBaseURL: "https://toonily.com", mangaPath: "webtoon", isAdult: true),
         MadaraSource(id: "manhuaus", name: "Manhuaus", defaultBaseURL: "https://manhuaus.com"),
-        MadaraSource(id: "manhuaplus", name: "ManhuaPlus", defaultBaseURL: "https://manhuaplus.org"),
-        MadaraSource(id: "kunmanga", name: "KunManga", defaultBaseURL: "https://kunmanga.com"),
-        MadaraSource(id: "mangatx", name: "MangaTX", defaultBaseURL: "https://mangatx.cc"),
-        MadaraSource(id: "manhwaclan", name: "ManhwaClan", defaultBaseURL: "https://manhwaclan.com"),
-        MadaraSource(id: "mangaclash", name: "MangaClash", defaultBaseURL: "https://mangaclash.com"),
         MadaraSource(id: "hiperdex", name: "Hiperdex", defaultBaseURL: "https://hiperdex.com", isAdult: true),
         MadaraSource(id: "manga18fx", name: "Manga18fx", defaultBaseURL: "https://manga18fx.com", isAdult: true),
         ThemesiaSource(id: "mangagalaxy", name: "Manga Galaxy", defaultBaseURL: "https://mangagalaxy.org"),
