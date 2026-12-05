@@ -93,6 +93,18 @@ final class DownloadManager {
         queue.removeAll { $0.id == job.id }
     }
 
+    /// Jobs still queued or failed for one manga.
+    func jobs(for seriesID: String) -> [Job] { queue.filter { $0.seriesID == seriesID } }
+
+    func cancelAll(_ seriesID: String) {
+        queue.removeAll { $0.seriesID == seriesID }
+    }
+
+    func retryAll(_ seriesID: String) {
+        for i in queue.indices where queue[i].seriesID == seriesID { queue[i].error = nil }
+        runIfNeeded()
+    }
+
     func delete(_ seriesID: String, _ key: String) {
         try? FileManager.default.removeItem(at: dir(seriesID, key))
         downloaded[seriesID]?.remove(key)

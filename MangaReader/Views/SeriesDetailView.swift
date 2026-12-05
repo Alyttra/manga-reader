@@ -168,8 +168,44 @@ struct SeriesDetailView: View {
             }
             .pickerStyle(.segmented)
             .frame(maxWidth: 360)
+            downloadAllRow(s, chapters)
         }
         .padding(.vertical, 6)
+    }
+
+    /// Download every chapter not saved yet, oldest first, one chapter at a time, each from its chosen source.
+    @ViewBuilder
+    private func downloadAllRow(_ s: Series, _ chapters: [MergedChapter]) -> some View {
+        let saved = chapters.filter { downloads.isDownloaded(seriesID, $0.key) }.count
+        let jobs = downloads.jobs(for: seriesID)
+        let failed = jobs.filter { $0.error != nil }.count
+        if !chapters.isEmpty {
+            if !jobs.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    let active = jobs.first { $0.error == nil }
+                    let partial = active?.progress ?? 0
+                    ProgressView(value: min(Double(saved) + partial, Double(chapters.count)), total: Double(chapters.count))
+                    HStack {
+                        Text(failed == jobs.count
+                             ? "Downloaded \(saved) of \(chapters.count) chapters · \(failed) failed"
+                             : "Downloading \(saved) of \(chapters.count) chapters" + (failed > 0 ? " · \(failed) failed" : ""))
+                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        Spacer()
+                        if failed > 0 { Button("Retry failed") { downloads.retryAll(seriesID) }.font(.caption) }
+                        Button("Cancel", role: .destructive) { downloads.cancelAll(seriesID) }.font(.caption)
+                    }
+                }
+                .buttonStyle(.borderless)
+            } else if saved == chapters.count {
+                Label("All \(chapters.count) chapters downloaded", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline).foregroundStyle(.green)
+            } else {
+                Button { downloads.enqueue(s, chapters) } label: {
+                    Label("Download all (\(chapters.count - saved) chapters)", systemImage: "arrow.down.circle")
+                }
+                .buttonStyle(.bordered)
+            }
+        }
     }
 
     private func chapterRow(_ s: Series, _ ch: MergedChapter, index: Int, all: [MergedChapter]) -> some View {
