@@ -114,6 +114,8 @@ struct SeriesCard: View {
     var badge: Int = 0
     var sources: [SourceID] = []
     var status: ReadStatus?
+    /// Other names for the manga, used to match it on MyAnimeList for the score badge.
+    var altTitles: [String] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -129,6 +131,9 @@ struct SeriesCard: View {
                 }
                 .overlay(alignment: .bottomLeading) {
                     if let status { StatusTag(status: status).padding(6) }
+                }
+                .overlay(alignment: .topLeading) {
+                    MALScoreBadge(title: title, altTitles: altTitles).padding(6)
                 }
             Text(title).font(.subheadline.weight(.medium)).lineLimit(2)
             if !sources.isEmpty {

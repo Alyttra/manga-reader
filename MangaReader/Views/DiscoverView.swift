@@ -145,7 +145,8 @@ struct DiscoverView: View {
                     path.append(store.resolve(r.links).id)
                 } label: {
                     SeriesCard(title: r.title, coverURL: r.cover?.coverURL, coverSource: r.cover?.source,
-                               sources: r.links.map(\.source))
+                               sources: r.links.map(\.source),
+                               altTitles: r.links.flatMap { [$0.title] + $0.altTitles })
                 }
                 .buttonStyle(.plain)
                 .onAppear { if r.id == model.results.last?.id { Task { await model.loadMore() } } }
