@@ -145,7 +145,9 @@ enum ChapterService {
 /// Runs work for each item at the same time and returns results in the original order.
 /// Uses plain tasks instead of a task group (task groups crashed on device in iPadOS 27).
 enum Parallel {
-    static func map<T, R>(_ items: [T], _ work: @escaping (T) async -> R) async -> [R] {
+    /// `work` is @Sendable so it never silently inherits the caller's actor (a closure formed on the
+    /// main actor and then run from a detached task was the likely cause of memory-corruption crashes).
+    static func map<T, R>(_ items: [T], _ work: @escaping @Sendable (T) async -> R) async -> [R] {
         let tasks = items.map { item in Task.detached { await work(item) } }
         var out: [R] = []
         out.reserveCapacity(tasks.count)
