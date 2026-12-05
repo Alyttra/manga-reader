@@ -32,7 +32,15 @@ class ImageStore {
     return _dir = dir;
   }
 
-  String _key(String url) => sha1.convert(url.codeUnits).toString();
+  /// Cache key for [url]. MangaDex serves the same page from changing servers
+  /// (`https://<server>/data/<hash>/<file>`), so its pages are keyed by the part after
+  /// the server, and a page read once is never downloaded again.
+  String _key(String url) {
+    final i = url.indexOf('/data/');
+    final j = url.indexOf('/data-saver/');
+    final stable = i >= 0 ? url.substring(i) : (j >= 0 ? url.substring(j) : url);
+    return sha1.convert(stable.codeUnits).toString();
+  }
 
   Future<SendPort> _startWorker() {
     return _worker ??= () async {

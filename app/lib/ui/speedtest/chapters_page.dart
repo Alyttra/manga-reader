@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/chapter_cache.dart';
 import '../../sources/mangadex.dart';
 import '../reader/reader_page.dart';
 
@@ -21,13 +22,24 @@ class _ChaptersPageState extends State<ChaptersPage> {
     _load();
   }
 
+  bool _refreshing = false;
+
+  /// Shows the saved chapter list right away, then checks MangaDex for new chapters
+  /// in the background and updates the list if anything changed.
   Future<void> _load() async {
     setState(() => _error = null);
+    final cached = await ChapterCache.read(widget.manga.id);
+    if (cached != null && mounted) setState(() => _chapters = cached);
+    if (mounted) setState(() => _refreshing = true);
     try {
       final list = await MangaDex.chapters(widget.manga.id);
+      await ChapterCache.write(widget.manga.id, list);
       if (mounted) setState(() => _chapters = list);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      // With a saved list on screen, a failed refresh is not worth interrupting reading.
+      if (mounted && _chapters == null) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
     }
   }
 
@@ -44,7 +56,15 @@ class _ChaptersPageState extends State<ChaptersPage> {
   Widget build(BuildContext context) {
     final list = _chapters;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.manga.title)),
+      appBar: AppBar(
+        title: Text(widget.manga.title),
+        bottom: _refreshing && _chapters != null
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(2),
+                child: LinearProgressIndicator(minHeight: 2),
+              )
+            : null,
+      ),
       body: _error != null
           ? Center(
               child: Column(
