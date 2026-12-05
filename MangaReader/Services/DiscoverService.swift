@@ -247,6 +247,7 @@ final class DiscoverModel {
             malPage += 1
             let known = Set(rated.map(\.malID))
             rated += page.items.filter { !known.contains($0.malID) }
+            MALRatings.shared.remember(page.items)
             hasMore = page.hasNext
         } catch {
             guard gen == generation else { return }
@@ -382,15 +383,23 @@ enum MyAnimeList {
         if !exclude.isEmpty { q.append(("genres_exclude", exclude.joined(separator: ","))) }
         if sfw { q.append(("sfw", "true")) }
         let r = try await get(JKList<JKManga>.self, HTTP.url(api + "/manga", q))
-        let items = r.data.filter { !["Light Novel", "Novel"].contains($0.type ?? "") }.map { m in
-            var titles = [m.title] + (m.title_synonyms ?? []) + (m.titles ?? []).map(\.title)
-            if let e = m.title_english { titles.append(e) }
-            if let j = m.title_japanese { titles.append(j) }
-            let img = m.images?.jpg?.large_image_url ?? m.images?.jpg?.image_url
-            return RatedManga(malID: m.mal_id, title: m.title, englishTitle: m.title_english, allTitles: titles,
-                              coverURL: img.flatMap(URL.init(string:)), score: m.score, type: m.type)
-        }
+        let items = r.data.filter { !["Light Novel", "Novel"].contains($0.type ?? "") }.map(rated)
         return (items, r.pagination?.has_next_page ?? false)
+    }
+
+    /// Title search, best matches first. A 429 (slow down) is passed on to the caller.
+    static func search(_ title: String) async throws -> [RatedManga] {
+        let r = try await HTTP.json(JKList<JKManga>.self, HTTP.url(api + "/manga", [("q", title), ("limit", "8")]))
+        return r.data.map(rated)
+    }
+
+    private static func rated(_ m: JKManga) -> RatedManga {
+        var titles = [m.title] + (m.title_synonyms ?? []) + (m.titles ?? []).map(\.title)
+        if let e = m.title_english { titles.append(e) }
+        if let j = m.title_japanese { titles.append(j) }
+        let img = m.images?.jpg?.large_image_url ?? m.images?.jpg?.image_url
+        return RatedManga(malID: m.mal_id, title: m.title, englishTitle: m.title_english, allTitles: titles,
+                          coverURL: img.flatMap(URL.init(string:)), score: m.score, type: m.type)
     }
 
     /// Jikan allows about 3 requests a second; wait and retry once when it says slow down.

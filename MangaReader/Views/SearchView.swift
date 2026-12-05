@@ -78,7 +78,8 @@ struct SearchView: View {
                         path.append(s.id)
                     } label: {
                         SeriesCard(title: r.title, coverURL: r.cover?.coverURL, coverSource: r.cover?.source,
-                                   sources: r.links.map(\.source))
+                                   sources: r.links.map(\.source),
+                               altTitles: r.links.flatMap { [$0.title] + $0.altTitles })
                     }
                     .buttonStyle(.plain)
                 }
