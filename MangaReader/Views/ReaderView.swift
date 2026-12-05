@@ -132,6 +132,11 @@ struct ReaderView: View {
             let keep = spot.id
             Task { try? await Task.sleep(for: .milliseconds(50)); position = keep }
         }
+        .task {
+            // The reader is its own full-screen presentation; make sure the vertical lock covers it too.
+            try? await Task.sleep(for: .milliseconds(300))
+            OrientationLock.reapply()
+        }
         .onDisappear { store.save() }
     }
 
