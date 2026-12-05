@@ -120,20 +120,37 @@ struct SeriesCard: View {
     /// Content level the sites gave, if known (otherwise MyAnimeList's genres are used).
     var contentRating: ContentRating?
     var malID: Int?
-    /// Discover couldn't confirm this title passes the filters yet: marked with a "?".
-    var unidentified = false
+    /// What Discover couldn't confirm about this title. Non-empty = a tappable "?" in the corner.
+    var doubts: [String] = []
+    @State private var showDoubts = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             CoverView(url: coverURL, source: coverSource)
                 .overlay(alignment: .bottomTrailing) {
-                    if unidentified {
+                    if !doubts.isEmpty {
                         Image(systemName: "questionmark")
                             .font(.caption.bold()).foregroundStyle(.white)
-                            .frame(width: 22, height: 22)
+                            .frame(width: 26, height: 26)
                             .background(.gray.opacity(0.85), in: Circle())
                             .padding(6)
-                            .accessibilityLabel("Not confirmed to match your filters")
+                            .contentShape(Rectangle())
+                            .highPriorityGesture(TapGesture().onEnded { showDoubts = true })
+                            .popover(isPresented: $showDoubts) {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("Not confirmed").font(.headline)
+                                    ForEach(doubts, id: \.self) { d in
+                                        Label(d, systemImage: "questionmark.circle")
+                                            .font(.callout)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                                .padding()
+                                .frame(width: 320)
+                                .presentationCompactAdaptation(.popover)
+                            }
+                            .accessibilityLabel("Not confirmed: " + doubts.joined(separator: " "))
+                            .accessibilityAddTraits(.isButton)
                     }
                 }
                 .overlay(alignment: .topTrailing) {

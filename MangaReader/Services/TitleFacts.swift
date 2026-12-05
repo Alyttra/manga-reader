@@ -67,6 +67,8 @@ struct TitleFacts: Codable {
     /// false = looked up but found nowhere.
     var found: Bool
     var date: Date
+    /// true when the facts came from MangaDex, so its content level is authoritative.
+    var fromMangaDex: Bool?
 }
 
 /// Lookups for titles that came only from sites without tags. One request at a time, paced for
@@ -179,7 +181,7 @@ enum FactsLookup {
                 guard TitleMatcher.matches(names, titles) else { continue }
                 let tags = (a.tags ?? []).compactMap { $0.attributes.name.values["en"] }.map(TagMerger.key)
                 return .some(TitleFacts(tags: tags, language: OriginalLanguage.from(code: a.originalLanguage),
-                                        level: a.contentRating.flatMap(ContentRating.init(rawValue:)), found: true, date: Date()))
+                                        level: a.contentRating.flatMap(ContentRating.init(rawValue:)), found: true, date: Date(), fromMangaDex: true))
             }
             return .some(nil)
         } catch {
@@ -196,7 +198,7 @@ enum FactsLookup {
             let lang = OriginalLanguage.from(malType: m.type)
             // MyAnimeList has no Long Strip tag; Korean and Chinese comics nearly always are.
             if lang == .korean || lang == .chinese { tags.insert("longstrip") }
-            return .some(TitleFacts(tags: Array(tags), language: lang, level: m.contentRating, found: true, date: Date()))
+            return .some(TitleFacts(tags: Array(tags), language: lang, level: m.contentRating, found: true, date: Date(), fromMangaDex: false))
         } catch {
             return nil
         }

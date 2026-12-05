@@ -49,7 +49,7 @@ final class DiscoverModel {
     }
     private var generation = 0
 
-    init() { loadFilters() }
+    init() { loadFilters(); loadPresets() }
 
     func state(of key: String) -> TagState {
         include.contains(key) ? .include : exclude.contains(key) ? .exclude : .none
@@ -141,72 +141,104 @@ final class DiscoverModel {
 
     struct Shown: Identifiable {
         var result: ChapterService.SearchResult
-        /// Not enough is known to be sure it passes the filters: shown with a "?".
-        var unidentified: Bool
+        /// Content level: MangaDex's when known, otherwise guessed from genres.
+        var level: ContentRating?
+        /// Why the card carries a "?": each thing that couldn't be confirmed. Empty = no "?".
+        var doubts: [String]
         var id: String { result.id }
     }
 
     /// Results that pass the filters, judged on everything every source (and lookup) says about each manga.
     var visible: [Shown] {
         found.compactMap { r in
-            switch verdict(r) {
-            case .show: return Shown(result: r, unidentified: false)
-            case .unknown: return Shown(result: r, unidentified: true)
+            let a = assess(r)
+            switch a.verdict {
+            case .show: return Shown(result: r, level: a.level, doubts: a.doubts)
             case .hide, .checking: return nil
             }
         }
     }
 
     /// How many results are held back while their tags are looked up.
-    var checkingCount: Int { found.filter { verdict($0) == .checking }.count }
+    var checkingCount: Int { found.filter { assess($0).verdict == .checking }.count }
 
-    private var needTags: Bool {
-        !include.isEmpty || !exclude.isEmpty || effectiveRatings.count < ContentRating.allCases.count
-    }
+    private var needTags: Bool { !include.isEmpty || !exclude.isEmpty }
+    private var needLevel: Bool { effectiveRatings.count < ContentRating.allCases.count }
     private var needLanguage: Bool { languages.count < OriginalLanguage.allCases.count }
 
-    private enum Verdict { case show, unknown, hide, checking }
+    private enum Verdict { case show, hide, checking }
+    private struct Assessment {
+        var verdict: Verdict
+        var level: ContentRating?
+        var doubts: [String] = []
+    }
 
-    private func verdict(_ r: ChapterService.SearchResult) -> Verdict {
-        let needTags = self.needTags, needLang = needLanguage
-        guard needTags || needLang else { return .show }
+    private func assess(_ r: ChapterService.SearchResult) -> Assessment {
         var tags = Set<String>(), guaranteed = Set<String>()
         var haveTags = false
         var lang: OriginalLanguage?
-        var level: ContentRating?
+        var mdLevel: ContentRating?
+        var siteLevel: ContentRating?
         for l in r.links {
             if let t = listedTags[l.id] { tags.formUnion(t); haveTags = true }
             if let t = serverTags[l.id] { guaranteed.formUnion(t) }
             if lang == nil { lang = OriginalLanguage.from(code: l.originalLanguage) }
-            if let c = l.contentRating.flatMap(ContentRating.init(rawValue:)) { level = max(level ?? c, c) }
+            if let c = l.contentRating.flatMap(ContentRating.init(rawValue:)) {
+                if l.source == "mangadex" { mdLevel = c } else { siteLevel = max(siteLevel ?? c, c) }
+            }
         }
+        let hasMangaDex = r.links.contains { $0.source == "mangadex" }
         let titles = r.links.flatMap { [$0.title] + $0.altTitles }
         let facts = FactsStore.shared.facts(for: titles)
+        let pending = facts == nil && FactsStore.shared.isPending(titles)
         if let f = facts, f.found {
             tags.formUnion(f.tags)
             haveTags = true
             if lang == nil { lang = f.language }
-            if let c = f.level { level = max(level ?? c, c) }
+            if let c = f.level {
+                if f.fromMangaDex == true { mdLevel = mdLevel ?? c } else { siteLevel = max(siteLevel ?? c, c) }
+            }
         }
         if lang == nil, haveTags { lang = OriginalLanguage.from(tagKeys: tags) }
 
-        var missing = false
+        // MangaDex's rating always wins. Genres only decide when MangaDex has no entry.
+        let level: ContentRating
+        var guessed = false
+        if let mdLevel {
+            level = mdLevel
+        } else {
+            level = max(siteLevel ?? .safe, ContentRating.from(tagKeys: tags))
+            guessed = true
+        }
+
+        var doubts: [String] = []
         if needTags {
             if haveTags {
-                if !tags.isDisjoint(with: exclude) { return .hide }
-                if !include.isSubset(of: tags.union(guaranteed)) { return .hide }
-                let lvl = max(level ?? .safe, ContentRating.from(tagKeys: tags))
-                if !effectiveRatings.contains(lvl) { return .hide }
+                if !tags.isDisjoint(with: exclude) { return Assessment(verdict: .hide, level: level) }
+                if !include.isSubset(of: tags.union(guaranteed)) { return Assessment(verdict: .hide, level: level) }
             } else {
-                if let level, !effectiveRatings.contains(level) { return .hide }
-                missing = true
+                doubts.append("Tags unknown: its sites don't list genres, and it wasn't found on MangaDex or MyAnimeList, so your tag filters couldn't be checked.")
             }
         }
-        if needLang {
-            if let lang { if !languages.contains(lang) { return .hide } } else { missing = true }
+        if needLevel && !effectiveRatings.contains(level) { return Assessment(verdict: .hide, level: level) }
+        if needLanguage {
+            if let lang {
+                if !languages.contains(lang) { return Assessment(verdict: .hide, level: level) }
+            } else {
+                doubts.append("Original language unknown, so the language filter couldn't be checked.")
+            }
         }
-        guard missing else { return .show }
-        return facts == nil && FactsStore.shared.isPending(titles) ? .checking : .unknown
+        if guessed && !hasMangaDex && (facts == nil || facts?.fromMangaDex != true) {
+            // Still looking it up on MangaDex: hold it back if the level filter matters.
+            if pending && needLevel { return Assessment(verdict: .checking, level: level) }
+            doubts.append(haveTags || siteLevel != nil
+                ? "Content level \(level.label) is a guess from site genres: not found on MangaDex."
+                : "Content level unknown: not found on MangaDex and its sites list no genres.")
+        }
+        if !doubts.isEmpty && pending && (needTags || needLanguage) {
+            return Assessment(verdict: .checking, level: level)
+        }
+        return Assessment(verdict: .show, level: level, doubts: doubts)
     }
 
     /// Starts a fresh browse with the current tags and sort.
@@ -333,9 +365,10 @@ final class DiscoverModel {
     }
 
     /// Queues a MangaDex / MyAnimeList lookup for every result the filters can't judge yet.
+    /// Looks up, on MangaDex (then MyAnimeList), every title that has no MangaDex copy among its sites,
+    /// for its rating, tags and original language.
     private func lookUpUnknowns() {
-        guard needTags || needLanguage else { return }
-        for r in found where verdict(r) == .checking {
+        for r in found where !r.links.contains(where: { $0.source == "mangadex" }) {
             FactsStore.shared.want(r.links.flatMap { [$0.title] + $0.altTitles })
         }
     }
@@ -382,6 +415,75 @@ final class DiscoverModel {
     }
 
     // MARK: Saving filters
+
+    // MARK: Presets
+
+    /// A named set of Discover filters.
+    struct Preset: Codable, Identifiable, Hashable {
+        var id = UUID()
+        var name: String
+        var include: [String]
+        var exclude: [String]
+        var ratings: [String]
+        var languages: [String]
+        var sort: String
+    }
+
+    private(set) var presets: [Preset] = [] { didSet { savePresets() } }
+
+    func savePreset(named name: String) {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty else { return }
+        let p = Preset(name: n, include: include.sorted(), exclude: exclude.sorted(),
+                       ratings: ratings.map(\.rawValue).sorted(), languages: languages.map(\.rawValue).sorted(),
+                       sort: sort.rawValue)
+        // Saving under an existing name updates that preset.
+        if let i = presets.firstIndex(where: { $0.name.localizedCaseInsensitiveCompare(n) == .orderedSame }) {
+            presets[i] = Preset(id: presets[i].id, name: n, include: p.include, exclude: p.exclude,
+                                ratings: p.ratings, languages: p.languages, sort: p.sort)
+        } else {
+            presets.append(p)
+        }
+    }
+
+    func apply(_ p: Preset) {
+        include = Set(p.include)
+        exclude = Set(p.exclude)
+        let r = Set(p.ratings.compactMap(ContentRating.init(rawValue:)))
+        if !r.isEmpty { ratings = r }
+        let l = Set(p.languages.compactMap(OriginalLanguage.init(rawValue:)))
+        languages = l.isEmpty ? Set(OriginalLanguage.allCases) : l
+        if let s = BrowseSort(rawValue: p.sort) { sort = s }
+    }
+
+    func rename(_ p: Preset, to name: String) {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, let i = presets.firstIndex(where: { $0.id == p.id }) else { return }
+        presets[i].name = n
+    }
+
+    func deletePresets(at offsets: IndexSet) { presets.remove(atOffsets: offsets) }
+    func movePresets(from: IndexSet, to: Int) { presets.move(fromOffsets: from, toOffset: to) }
+
+    /// True when the current filters are exactly this preset's.
+    func isCurrent(_ p: Preset) -> Bool {
+        Set(p.include) == include && Set(p.exclude) == exclude && p.sort == sort.rawValue
+            && Set(p.ratings) == Set(ratings.map(\.rawValue))
+            && Set(p.languages.isEmpty ? OriginalLanguage.allCases.map(\.rawValue) : p.languages) == Set(languages.map(\.rawValue))
+    }
+
+    private func savePresets() {
+        if let data = try? JSONEncoder().encode(presets) {
+            UserDefaults.standard.set(data, forKey: "discover.presets")
+        }
+    }
+
+    private func loadPresets() {
+        if let data = UserDefaults.standard.data(forKey: "discover.presets"),
+           let p = try? JSONDecoder().decode([Preset].self, from: data) {
+            presets = p
+        }
+    }
 
     private func saveFilters() {
         let d = UserDefaults.standard

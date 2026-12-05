@@ -19,6 +19,9 @@ struct DiscoverView: View {
         return r
     }
     @State private var ratingLocked: ContentRating?
+    @State private var namingPreset = false
+    @State private var presetName = ""
+    @State private var managingPresets = false
 
     var body: some View {
         ScrollView {
@@ -42,12 +45,23 @@ struct DiscoverView: View {
                 } label: {
                     Label(model.sort.label, systemImage: "arrow.up.arrow.down")
                 }
+                presetMenu
                 Button {
                     showTags = true
                 } label: {
                     Label(tagButtonTitle, systemImage: "tag")
                 }
             }
+        }
+        .alert("Save filters as preset", isPresented: $namingPreset) {
+            TextField("Name", text: $presetName)
+            Button("Save") { model.savePreset(named: presetName) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Saves the included and excluded tags, content levels, original languages and sort. Using an existing name replaces it.")
+        }
+        .sheet(isPresented: $managingPresets) {
+            PresetManagerSheet(model: model)
         }
         .sheet(isPresented: $showTags, onDismiss: { Task { await reload() } }) {
             TagPickerSheet(model: model, sources: enabled)
@@ -74,6 +88,34 @@ struct DiscoverView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text("None of your enabled sites has a title matching \(notFound?.title ?? "this manga"). Try another source in Settings › Sources, or search for it by name.")
+        }
+    }
+
+    private var presetMenu: some View {
+        Menu {
+            if model.presets.isEmpty {
+                Text("No presets yet")
+            }
+            ForEach(model.presets) { p in
+                Button {
+                    model.apply(p)
+                    Task { await reload() }
+                } label: {
+                    if model.isCurrent(p) { Label(p.name, systemImage: "checkmark") } else { Text(p.name) }
+                }
+            }
+            Divider()
+            Button {
+                presetName = ""
+                namingPreset = true
+            } label: { Label("Save current filters…", systemImage: "square.and.arrow.down") }
+            if !model.presets.isEmpty {
+                Button {
+                    managingPresets = true
+                } label: { Label("Rename or delete…", systemImage: "pencil") }
+            }
+        } label: {
+            Label("Presets", systemImage: "bookmark")
         }
     }
 
@@ -226,9 +268,9 @@ struct DiscoverView: View {
                     SeriesCard(title: r.title, coverURL: r.cover?.coverURL, coverSource: r.cover?.source,
                                sources: r.links.map(\.source),
                                altTitles: r.links.flatMap { [$0.title] + $0.altTitles },
-                               contentRating: ContentRating.of(r.links),
+                               contentRating: shown.level ?? ContentRating.of(r.links),
                                malID: r.links.lazy.compactMap(\.malID).first,
-                               unidentified: shown.unidentified)
+                               doubts: shown.doubts)
                 }
                 .buttonStyle(.plain)
                 .onAppear { if r.id == model.visible.last?.id { Task { await model.loadMore() } } }
@@ -292,6 +334,57 @@ struct DiscoverView: View {
         } else {
             notFound = m
         }
+    }
+}
+
+// MARK: - Presets
+
+struct PresetManagerSheet: View {
+    @Bindable var model: DiscoverModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var renaming: DiscoverModel.Preset?
+    @State private var newName = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(model.presets) { p in
+                    Button {
+                        newName = p.name
+                        renaming = p
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.name).foregroundStyle(.primary)
+                            Text(summary(p)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                    }
+                }
+                .onDelete { model.deletePresets(at: $0) }
+                .onMove { model.movePresets(from: $0, to: $1) }
+            }
+            .navigationTitle("Presets")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { EditButton() }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .alert("Rename preset", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Name", text: $newName)
+                Button("Save") { if let r = renaming { model.rename(r, to: newName) } }
+                Button("Cancel", role: .cancel) {}
+            }
+        }
+    }
+
+    private func summary(_ p: DiscoverModel.Preset) -> String {
+        var parts: [String] = []
+        if !p.include.isEmpty { parts.append("+ " + p.include.map(model.name(of:)).joined(separator: ", ")) }
+        if !p.exclude.isEmpty { parts.append("− " + p.exclude.map(model.name(of:)).joined(separator: ", ")) }
+        let levels = p.ratings.compactMap(ContentRating.init(rawValue:)).sorted().map(\.label)
+        if !levels.isEmpty { parts.append(levels.joined(separator: "/")) }
+        let langs = p.languages.compactMap(OriginalLanguage.init(rawValue:)).sorted()
+        if !langs.isEmpty && langs.count < OriginalLanguage.allCases.count { parts.append(langs.map(\.label).joined(separator: "/")) }
+        if let s = BrowseSort(rawValue: p.sort) { parts.append(s.label) }
+        return parts.joined(separator: " · ")
     }
 }
 
