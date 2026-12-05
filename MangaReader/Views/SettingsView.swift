@@ -180,6 +180,11 @@ struct SourcesSettingsView: View {
                         Text(host + (store.settings.domainOverrides[id] != nil ? " (custom)" : ""))
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    if let speed = SourceStats.shared.summary(id) {
+                        Text((SourceStats.shared.isSlow(id) ? "🐢 Slow · " : "") + speed)
+                            .font(.caption)
+                            .foregroundStyle(SourceStats.shared.isSlow(id) ? .orange : .secondary)
+                    }
                     if capturing == id {
                         Text("Fetching a test page…").font(.caption).foregroundStyle(.secondary)
                     }

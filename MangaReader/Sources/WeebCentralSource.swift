@@ -90,7 +90,7 @@ extension WeebCentralSource: TagBrowsable {
         return TagParse.dedupe(names.map { SourceTag(source: id, value: $0, name: $0) })
     }
 
-    @SoupActor func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int, ratings: [String]) async throws -> [BrowseHit] {
+    @SoupActor func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int, ratings: [String], languages: [String]) async throws -> [BrowseHit] {
         let limit = 32
         let sortName: String
         switch sort {

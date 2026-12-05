@@ -21,7 +21,6 @@ final class DiscoverModel {
     var ratings: Set<ContentRating> = [.safe, .suggestive] { didSet { saveFilters() } }
 
     // Results
-    private(set) var results: [ChapterService.SearchResult] = []
     private(set) var rated: [RatedManga] = []
     private(set) var failures: [SourceID: String] = [:]
     private(set) var skipped: [SourceID: String] = [:]
@@ -50,7 +49,7 @@ final class DiscoverModel {
     }
     private var generation = 0
 
-    init() { loadFilters() }
+    init() { loadFilters(); loadPresets() }
 
     func state(of key: String) -> TagState {
         include.contains(key) ? .include : exclude.contains(key) ? .exclude : .none
@@ -122,10 +121,124 @@ final class DiscoverModel {
     private struct Plan {
         var include: [SourceTag]
         var exclude: [SourceTag]
-        var postInclude: Set<String>
-        var postExclude: Set<String>
-        /// Ratings to keep when the app rates results from their genres; nil = no check.
-        var postRatings: Set<ContentRating>?
+    }
+
+    /// Original languages to show (Japanese ≈ manga, Korean ≈ manhwa, Chinese ≈ manhua).
+    var languages: Set<OriginalLanguage> = Set(OriginalLanguage.allCases) { didSet { saveFilters() } }
+
+    func toggle(_ l: OriginalLanguage) {
+        if languages.contains(l) { languages.remove(l) } else { languages.insert(l) }
+        if languages.isEmpty { languages = Set(OriginalLanguage.allCases) }
+    }
+
+    /// Every result from the sites, in arrival order; `visible` is what the filters let through.
+    private var found: [ChapterService.SearchResult] = []
+    /// Tag keys each site result is known to have: the genres it listed, plus the tags the site filtered by.
+    private var listedTags: [String: Set<String>] = [:]
+    private var serverTags: [String: Set<String>] = [:]
+    /// Sites still loading a page, for "Waiting on…".
+    private(set) var waitingOn: Set<SourceID> = []
+
+    struct Shown: Identifiable {
+        var result: ChapterService.SearchResult
+        /// Content level: MangaDex's when known, otherwise guessed from genres.
+        var level: ContentRating?
+        /// Why the card carries a "?": each thing that couldn't be confirmed. Empty = no "?".
+        var doubts: [String]
+        var id: String { result.id }
+    }
+
+    /// Results that pass the filters, judged on everything every source (and lookup) says about each manga.
+    var visible: [Shown] {
+        found.compactMap { r in
+            let a = assess(r)
+            switch a.verdict {
+            case .show: return Shown(result: r, level: a.level, doubts: a.doubts)
+            case .hide, .checking: return nil
+            }
+        }
+    }
+
+    /// How many results are held back while their tags are looked up.
+    var checkingCount: Int { found.filter { assess($0).verdict == .checking }.count }
+
+    private var needTags: Bool { !include.isEmpty || !exclude.isEmpty }
+    private var needLevel: Bool { effectiveRatings.count < ContentRating.allCases.count }
+    private var needLanguage: Bool { languages.count < OriginalLanguage.allCases.count }
+
+    private enum Verdict { case show, hide, checking }
+    private struct Assessment {
+        var verdict: Verdict
+        var level: ContentRating?
+        var doubts: [String] = []
+    }
+
+    private func assess(_ r: ChapterService.SearchResult) -> Assessment {
+        var tags = Set<String>(), guaranteed = Set<String>()
+        var haveTags = false
+        var lang: OriginalLanguage?
+        var mdLevel: ContentRating?
+        var siteLevel: ContentRating?
+        for l in r.links {
+            if let t = listedTags[l.id] { tags.formUnion(t); haveTags = true }
+            if let t = serverTags[l.id] { guaranteed.formUnion(t) }
+            if lang == nil { lang = OriginalLanguage.from(code: l.originalLanguage) }
+            if let c = l.contentRating.flatMap(ContentRating.init(rawValue:)) {
+                if l.source == "mangadex" { mdLevel = c } else { siteLevel = max(siteLevel ?? c, c) }
+            }
+        }
+        let hasMangaDex = r.links.contains { $0.source == "mangadex" }
+        let titles = r.links.flatMap { [$0.title] + $0.altTitles }
+        let facts = FactsStore.shared.facts(for: titles)
+        let pending = facts == nil && FactsStore.shared.isPending(titles)
+        if let f = facts, f.found {
+            tags.formUnion(f.tags)
+            haveTags = true
+            if lang == nil { lang = f.language }
+            if let c = f.level {
+                if f.fromMangaDex == true { mdLevel = mdLevel ?? c } else { siteLevel = max(siteLevel ?? c, c) }
+            }
+        }
+        if lang == nil, haveTags { lang = OriginalLanguage.from(tagKeys: tags) }
+
+        // MangaDex's rating always wins. Genres only decide when MangaDex has no entry.
+        let level: ContentRating
+        var guessed = false
+        if let mdLevel {
+            level = mdLevel
+        } else {
+            level = max(siteLevel ?? .safe, ContentRating.from(tagKeys: tags))
+            guessed = true
+        }
+
+        var doubts: [String] = []
+        if needTags {
+            if haveTags {
+                if !tags.isDisjoint(with: exclude) { return Assessment(verdict: .hide, level: level) }
+                if !include.isSubset(of: tags.union(guaranteed)) { return Assessment(verdict: .hide, level: level) }
+            } else {
+                doubts.append("Tags unknown: its sites don't list genres, and it wasn't found on MangaDex or MyAnimeList, so your tag filters couldn't be checked.")
+            }
+        }
+        if needLevel && !effectiveRatings.contains(level) { return Assessment(verdict: .hide, level: level) }
+        if needLanguage {
+            if let lang {
+                if !languages.contains(lang) { return Assessment(verdict: .hide, level: level) }
+            } else {
+                doubts.append("Original language unknown, so the language filter couldn't be checked.")
+            }
+        }
+        if guessed && !hasMangaDex && (facts == nil || facts?.fromMangaDex != true) {
+            // Still looking it up on MangaDex: hold it back if the level filter matters.
+            if pending && needLevel { return Assessment(verdict: .checking, level: level) }
+            doubts.append(haveTags || siteLevel != nil
+                ? "Content level \(level.label) is a guess from site genres: not found on MangaDex."
+                : "Content level unknown: not found on MangaDex and its sites list no genres.")
+        }
+        if !doubts.isEmpty && pending && (needTags || needLanguage) {
+            return Assessment(verdict: .checking, level: level)
+        }
+        return Assessment(verdict: .show, level: level, doubts: doubts)
     }
 
     /// Starts a fresh browse with the current tags and sort.
@@ -133,7 +246,11 @@ final class DiscoverModel {
         generation += 1
         self.sources = sources
         self.allowedRatings = allowed
-        results = []
+        found = []
+        listedTags = [:]
+        serverTags = [:]
+        waitingOn = []
+        FactsStore.shared.clearQueue()
         rated = []
         failures = [:]
         skipped = [:]
@@ -161,12 +278,13 @@ final class DiscoverModel {
             hasMore = true
         } else {
             for id in sources {
-                guard let src = SourceRegistry.source(id) as? any TagBrowsable else { continue }
+                guard SourceRegistry.source(id) is any TagBrowsable,
+                      let src = SourceRegistry.source(id) as? any TagBrowsable else { continue }
                 guard let catalog = catalogs[id] ?? (include.isEmpty && exclude.isEmpty ? [] : nil) else {
                     skipped[id] = "Its tag list didn't load."
                     continue
                 }
-                switch plan(src.tagCapabilities, catalog: catalog, adultSite: src.isAdult) {
+                switch plan(src.tagCapabilities, catalog: catalog) {
                 case .success(let p): plans[id] = p
                 case .failure(let reason): skipped[id] = reason.message
                 }
@@ -178,49 +296,18 @@ final class DiscoverModel {
 
     private struct SkipReason: Error { var message: String }
 
-    private func plan(_ caps: TagCapabilities, catalog: [SourceTag], adultSite: Bool) -> Result<Plan, SkipReason> {
+    /// What to ask each site for. Exclusions, content levels and languages are checked afterwards on
+    /// the pooled tags, so a site only needs to be skipped when it can't have the required tags at all.
+    private func plan(_ caps: TagCapabilities, catalog: [SourceTag]) -> Result<Plan, SkipReason> {
         let byKey = Dictionary(catalog.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         var inc: [SourceTag] = []
         for k in include.sorted() {
             guard let t = byKey[k] else { return .failure(SkipReason(message: "No \(name(of: k)) tag on this site.")) }
             inc.append(t)
         }
-        var postInclude = Set<String>()
-        if caps.include == .single && inc.count > 1 {
-            guard caps.resultsListTags else { return .failure(SkipReason(message: "Can only filter by one tag at a time.")) }
-            postInclude = Set(inc.dropFirst().map(\.key))
-            inc = [inc[0]]
-        }
-        let exc = exclude.sorted().compactMap { byKey[$0] }
-        var postExclude = Set<String>()
-        if !caps.exclude {
-            if caps.resultsListTags {
-                postExclude = exclude
-            } else if !exc.isEmpty {
-                return .failure(SkipReason(message: "Can't leave out tags."))
-            }
-        }
-        var serverExclude = caps.exclude ? exc : []
-
-        // Content ratings. MangaDex rates titles itself; elsewhere a title is rated from its genres.
-        var postRatings: Set<ContentRating>?
-        let eff = effectiveRatings
-        let hidden = ContentRating.allCases.filter { !eff.contains($0) }
-        if !caps.serverRatings && !hidden.isEmpty {
-            let hiddenKeys = hidden.reduce(into: Set<String>()) { $0.formUnion($1.tagKeys) }
-            if caps.resultsListTags {
-                postRatings = eff
-            } else if !eff.contains(.safe) && !adultSite {
-                return .failure(SkipReason(message: "Can't pick out \(eff.sorted().map(\.label).joined(separator: "/")) titles."))
-            } else if caps.exclude && eff.contains(.safe) {
-                let ratingTags = catalog.filter { hiddenKeys.contains($0.key) }
-                serverExclude += ratingTags.filter { t in !serverExclude.contains { $0.value == t.value } }
-            } else if adultSite && hidden.contains(.pornographic) {
-                return .failure(SkipReason(message: "Mostly 18+ titles, and it can't leave them out."))
-            }
-        }
-        return .success(Plan(include: inc, exclude: serverExclude, postInclude: postInclude, postExclude: postExclude,
-                             postRatings: postRatings))
+        if caps.include == .single && inc.count > 1 { inc = [inc[0]] }
+        let exc = caps.exclude ? exclude.sorted().compactMap { byKey[$0] } : []
+        return .success(Plan(include: inc, exclude: exc))
     }
 
     /// Fetches the next page from every site that still has more.
@@ -240,14 +327,18 @@ final class DiscoverModel {
         let active = sources.filter { plans[$0] != nil && !exhausted.contains($0) }
         let sort = self.sort
         let ratingNames = effectiveRatings.sorted().map(\.rawValue)
+        // MangaDex can filter by original language itself, unless "Other" is wanted (it can't list those).
+        let languageCodes = needLanguage && !languages.contains(.other) ? languages.sorted().flatMap(\.mangaDexCodes) : []
+        waitingOn.formUnion(active)
         // Each site's page is added to the grid as soon as it arrives.
         let jobs: [Task<Void, Never>] = active.map { id in
             let p = plans[id]!
             let page = (pages[id] ?? 0) + 1
             return Task {
                 let r = await DiscoverFetch.browse(id, include: p.include, exclude: p.exclude, sort: sort, page: page,
-                                                   ratings: ratingNames)
+                                                   ratings: ratingNames, languages: languageCodes)
                 guard gen == self.generation else { return }
+                self.waitingOn.remove(id)
                 switch r {
                 case .success(let hits):
                     self.pages[id] = page
@@ -255,7 +346,13 @@ final class DiscoverModel {
                     let fresh = hits.filter { seenHere.insert($0.manga.ref).inserted }
                     self.seen[id] = seenHere
                     if fresh.isEmpty { self.exhausted.insert(id); return }
-                    for h in fresh where self.keep(h, p) { ChapterService.add(h.manga, to: &self.results) }
+                    let required = Set(p.include.map(\.key))
+                    for h in fresh {
+                        if let names = h.tagNames { self.listedTags[h.manga.id] = Set(names.map(TagMerger.key)) }
+                        self.serverTags[h.manga.id] = required
+                        ChapterService.add(h.manga, to: &self.found)
+                    }
+                    self.lookUpUnknowns()
                 case .failure(let e):
                     self.failures[id] = e.localizedDescription
                     self.exhausted.insert(id)
@@ -267,11 +364,13 @@ final class DiscoverModel {
         hasMore = sources.contains { plans[$0] != nil && !exhausted.contains($0) }
     }
 
-    private func keep(_ h: BrowseHit, _ p: Plan) -> Bool {
-        guard let names = h.tagNames else { return true }
-        let keys = Set(names.map(TagMerger.key))
-        if let allowed = p.postRatings, !allowed.contains(ContentRating.from(tagKeys: keys)) { return false }
-        return p.postInclude.isSubset(of: keys) && p.postExclude.isDisjoint(with: keys)
+    /// Queues a MangaDex / MyAnimeList lookup for every result the filters can't judge yet.
+    /// Looks up, on MangaDex (then MyAnimeList), every title that has no MangaDex copy among its sites,
+    /// for its rating, tags and original language.
+    private func lookUpUnknowns() {
+        for r in found where !r.links.contains(where: { $0.source == "mangadex" }) {
+            FactsStore.shared.want(r.links.flatMap { [$0.title] + $0.altTitles })
+        }
     }
 
     private func loadRated(_ gen: Int) async {
@@ -283,7 +382,12 @@ final class DiscoverModel {
             guard gen == generation else { return }
             malPage += 1
             let known = Set(rated.map(\.malID))
-            rated += page.items.filter { !known.contains($0.malID) }
+            let langs = languages
+            rated += page.items.filter { m in
+                guard !known.contains(m.malID) else { return false }
+                guard let l = OriginalLanguage.from(malType: m.type) else { return true }
+                return langs.contains(l)
+            }
             MALRatings.shared.remember(page.items)
             hasMore = page.hasNext
         } catch {
@@ -312,12 +416,82 @@ final class DiscoverModel {
 
     // MARK: Saving filters
 
+    // MARK: Presets
+
+    /// A named set of Discover filters.
+    struct Preset: Codable, Identifiable, Hashable {
+        var id = UUID()
+        var name: String
+        var include: [String]
+        var exclude: [String]
+        var ratings: [String]
+        var languages: [String]
+        var sort: String
+    }
+
+    private(set) var presets: [Preset] = [] { didSet { savePresets() } }
+
+    func savePreset(named name: String) {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty else { return }
+        let p = Preset(name: n, include: include.sorted(), exclude: exclude.sorted(),
+                       ratings: ratings.map(\.rawValue).sorted(), languages: languages.map(\.rawValue).sorted(),
+                       sort: sort.rawValue)
+        // Saving under an existing name updates that preset.
+        if let i = presets.firstIndex(where: { $0.name.localizedCaseInsensitiveCompare(n) == .orderedSame }) {
+            presets[i] = Preset(id: presets[i].id, name: n, include: p.include, exclude: p.exclude,
+                                ratings: p.ratings, languages: p.languages, sort: p.sort)
+        } else {
+            presets.append(p)
+        }
+    }
+
+    func apply(_ p: Preset) {
+        include = Set(p.include)
+        exclude = Set(p.exclude)
+        let r = Set(p.ratings.compactMap(ContentRating.init(rawValue:)))
+        if !r.isEmpty { ratings = r }
+        let l = Set(p.languages.compactMap(OriginalLanguage.init(rawValue:)))
+        languages = l.isEmpty ? Set(OriginalLanguage.allCases) : l
+        if let s = BrowseSort(rawValue: p.sort) { sort = s }
+    }
+
+    func rename(_ p: Preset, to name: String) {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, let i = presets.firstIndex(where: { $0.id == p.id }) else { return }
+        presets[i].name = n
+    }
+
+    func deletePresets(at offsets: IndexSet) { presets.remove(atOffsets: offsets) }
+    func movePresets(from: IndexSet, to: Int) { presets.move(fromOffsets: from, toOffset: to) }
+
+    /// True when the current filters are exactly this preset's.
+    func isCurrent(_ p: Preset) -> Bool {
+        Set(p.include) == include && Set(p.exclude) == exclude && p.sort == sort.rawValue
+            && Set(p.ratings) == Set(ratings.map(\.rawValue))
+            && Set(p.languages.isEmpty ? OriginalLanguage.allCases.map(\.rawValue) : p.languages) == Set(languages.map(\.rawValue))
+    }
+
+    private func savePresets() {
+        if let data = try? JSONEncoder().encode(presets) {
+            UserDefaults.standard.set(data, forKey: "discover.presets")
+        }
+    }
+
+    private func loadPresets() {
+        if let data = UserDefaults.standard.data(forKey: "discover.presets"),
+           let p = try? JSONDecoder().decode([Preset].self, from: data) {
+            presets = p
+        }
+    }
+
     private func saveFilters() {
         let d = UserDefaults.standard
         d.set(Array(include), forKey: "discover.include")
         d.set(Array(exclude), forKey: "discover.exclude")
         d.set(sort.rawValue, forKey: "discover.sort")
         d.set(ratings.map(\.rawValue), forKey: "discover.ratings")
+        d.set(languages.map(\.rawValue), forKey: "discover.languages")
     }
 
     private func loadFilters() {
@@ -326,6 +500,9 @@ final class DiscoverModel {
         exclude = Set(d.stringArray(forKey: "discover.exclude") ?? [])
         sort = d.string(forKey: "discover.sort").flatMap(BrowseSort.init(rawValue:)) ?? .popular
         if let r = d.stringArray(forKey: "discover.ratings") { ratings = Set(r.compactMap(ContentRating.init(rawValue:))) }
+        if let l = d.stringArray(forKey: "discover.languages"), !l.isEmpty {
+            languages = Set(l.compactMap(OriginalLanguage.init(rawValue:)))
+        }
     }
 }
 
@@ -362,11 +539,14 @@ enum DiscoverFetch {
     }
 
     static func browse(_ id: SourceID, include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int,
-                       ratings: [String]) async -> Result<[BrowseHit], Error> {
+                       ratings: [String], languages: [String]) async -> Result<[BrowseHit], Error> {
         guard let src = SourceRegistry.source(id) as? any TagBrowsable else { return .success([]) }
         do {
-            return .success(try await withTimeout(timeout) {
-                try await src.browse(include: include, exclude: exclude, sort: sort, page: page, ratings: ratings)
+            return .success(try await SourceStats.timed(id) {
+                try await withTimeout(timeout) {
+                    try await src.browse(include: include, exclude: exclude, sort: sort, page: page,
+                                         ratings: ratings, languages: languages)
+                }
             })
         } catch {
             return .failure(error)
@@ -408,6 +588,8 @@ struct RatedManga: Identifiable, Hashable {
     var type: String?
     /// From MyAnimeList's genres: Hentai = R18, Erotica = Mature, Ecchi = Ecchi, otherwise Safe.
     var contentRating: ContentRating?
+    /// MyAnimeList genres, themes and demographics.
+    var genreNames: [String] = []
     var id: Int { malID }
 }
 
@@ -480,7 +662,8 @@ enum MyAnimeList {
         let img = m.images?.jpg?.large_image_url ?? m.images?.jpg?.image_url
         return RatedManga(malID: m.mal_id, title: m.title, englishTitle: m.title_english, allTitles: titles,
                           coverURL: img.flatMap(URL.init(string:)), score: m.score, type: m.type,
-                          contentRating: level(m))
+                          contentRating: level(m),
+                          genreNames: ((m.genres ?? []) + (m.explicit_genres ?? []) + (m.themes ?? []) + (m.demographics ?? [])).map(\.name))
     }
 
     private static func level(_ m: JKManga) -> ContentRating {
@@ -531,6 +714,7 @@ enum MyAnimeList {
         let genres: [Named]?
         let explicit_genres: [Named]?
         let themes: [Named]?
+        let demographics: [Named]?
     }
 
     private struct Named: Decodable { let name: String }

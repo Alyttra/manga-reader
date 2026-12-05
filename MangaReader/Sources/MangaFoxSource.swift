@@ -90,7 +90,7 @@ extension MangaFoxSource: TagBrowsable {
         return TagParse.dedupe(tags)
     }
 
-    @SoupActor func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int, ratings: [String]) async throws -> [BrowseHit] {
+    @SoupActor func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int, ratings: [String], languages: [String]) async throws -> [BrowseHit] {
         let dir = include.first.map { "/directory/\($0.value)/" } ?? "/directory/"
         let suffix: String
         switch sort {

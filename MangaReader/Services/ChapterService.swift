@@ -42,7 +42,7 @@ enum ChapterService {
     static func searchOne(_ id: SourceID, _ query: String) async -> Result<[SourceManga], Error> {
         guard let src = SourceRegistry.source(id) else { return .success([]) }
         do {
-            return .success(try await withTimeout(searchTimeout) { try await src.search(query) })
+            return .success(try await SourceStats.timed(id) { try await withTimeout(searchTimeout) { try await src.search(query) } })
         } catch {
             return .failure(error)
         }

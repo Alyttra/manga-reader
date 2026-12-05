@@ -18,14 +18,17 @@ struct DiscoverView: View {
         if store.settings.showPornographic { r.insert(.pornographic) }
         return r
     }
-    @State private var ratingLocked: ContentRating?
+    @State private var namingPreset = false
+    @State private var presetName = ""
+    @State private var managingPresets = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                ratingBar
+                languageBar
                 filterBar
                 notes
+                progressNotes
                 if model.sort == .rating { ratedGrid } else { sourceGrid }
                 footer
             }
@@ -40,6 +43,7 @@ struct DiscoverView: View {
                 } label: {
                     Label(model.sort.label, systemImage: "arrow.up.arrow.down")
                 }
+                presetMenu
                 Button {
                     showTags = true
                 } label: {
@@ -47,8 +51,18 @@ struct DiscoverView: View {
                 }
             }
         }
+        .alert("Save filters as preset", isPresented: $namingPreset) {
+            TextField("Name", text: $presetName)
+            Button("Save") { model.savePreset(named: presetName) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Saves the included and excluded tags, content levels, original languages and sort. Using an existing name replaces it.")
+        }
+        .sheet(isPresented: $managingPresets) {
+            PresetManagerSheet(model: model)
+        }
         .sheet(isPresented: $showTags, onDismiss: { Task { await reload() } }) {
-            TagPickerSheet(model: model, sources: enabled)
+            TagPickerSheet(model: model, sources: enabled, allowedRatings: allowedRatings)
         }
         .onChange(of: model.sort) { _, _ in Task { await reload() } }
         .onChange(of: allowedRatings) { _, _ in Task { await reload() } }
@@ -75,8 +89,37 @@ struct DiscoverView: View {
         }
     }
 
+    private var presetMenu: some View {
+        Menu {
+            if model.presets.isEmpty {
+                Text("No presets yet")
+            }
+            ForEach(model.presets) { p in
+                Button {
+                    model.apply(p)
+                    Task { await reload() }
+                } label: {
+                    if model.isCurrent(p) { Label(p.name, systemImage: "checkmark") } else { Text(p.name) }
+                }
+            }
+            Divider()
+            Button {
+                presetName = ""
+                namingPreset = true
+            } label: { Label("Save current filters…", systemImage: "square.and.arrow.down") }
+            if !model.presets.isEmpty {
+                Button {
+                    managingPresets = true
+                } label: { Label("Rename or delete…", systemImage: "pencil") }
+            }
+        } label: {
+            Label("Presets", systemImage: "bookmark")
+        }
+    }
+
     private var tagButtonTitle: String {
         let n = model.include.count + model.exclude.count
+            + (model.effectiveRatings.count < allowedRatings.count ? 1 : 0)
         return n == 0 ? "Tags" : "Tags (\(n))"
     }
 
@@ -86,34 +129,39 @@ struct DiscoverView: View {
 
     // MARK: Pieces
 
-    /// Safe / Suggestive / Erotica / Pornographic. Ratings turned off in Settings show a lock.
-    private var ratingBar: some View {
+    /// Japanese / Korean / Chinese / Other: the surest way to tell manga from manhwa and manhua.
+    private var languageBar: some View {
         HStack(spacing: 6) {
-            Text("Content").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            ForEach(ContentRating.allCases) { r in
-                let allowed = allowedRatings.contains(r)
-                let on = allowed && model.effectiveRatings.contains(r)
+            Text("Original").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            ForEach(OriginalLanguage.allCases) { l in
+                let on = model.languages.contains(l)
                 Button {
-                    if allowed { model.toggle(r); Task { await reload() } } else { ratingLocked = r }
+                    model.toggle(l); Task { await reload() }
                 } label: {
-                    HStack(spacing: 4) {
-                        if !allowed { Image(systemName: "lock.fill").font(.caption2) }
-                        Text(r.label)
-                    }
-                    .font(.subheadline)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(on ? Color.accentColor : Color(.secondarySystemFill), in: Capsule())
-                    .foregroundStyle(on ? .white : (allowed ? .primary : .secondary))
+                    Text(l.label)
+                        .font(.subheadline)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(on ? Color.accentColor : Color(.secondarySystemFill), in: Capsule())
+                        .foregroundStyle(on ? .white : .primary)
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint(r.detail)
+                .accessibilityHint(l.detail)
             }
         }
-        .alert("\(ratingLocked?.label ?? "This rating") is turned off",
-               isPresented: Binding(get: { ratingLocked != nil }, set: { if !$0 { ratingLocked = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Turn it on first in Settings › Language and content. \(ratingLocked?.detail ?? "")")
+    }
+
+    /// Live status: titles still being checked against the filters, and slow sites.
+    @ViewBuilder private var progressNotes: some View {
+        if model.sort != .rating {
+            if model.checkingCount > 0 {
+                Label("Checking \(model.checkingCount) titles against your filters…", systemImage: "hourglass")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !model.waitingOn.isEmpty {
+                Label("Waiting on: " + model.waitingOn.map { SourceRegistry.name($0) }.sorted().joined(separator: ", "),
+                      systemImage: "clock")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -180,18 +228,20 @@ struct DiscoverView: View {
 
     private var sourceGrid: some View {
         LazyVGrid(columns: columns, spacing: 22) {
-            ForEach(model.results) { r in
+            ForEach(model.visible) { shown in
+                let r = shown.result
                 Button {
                     path.append(store.resolve(r.links).id)
                 } label: {
                     SeriesCard(title: r.title, coverURL: r.cover?.coverURL, coverSource: r.cover?.source,
                                sources: r.links.map(\.source),
                                altTitles: r.links.flatMap { [$0.title] + $0.altTitles },
-                               contentRating: ContentRating.of(r.links),
-                               malID: r.links.lazy.compactMap(\.malID).first)
+                               contentRating: shown.level ?? ContentRating.of(r.links),
+                               malID: r.links.lazy.compactMap(\.malID).first,
+                               doubts: shown.doubts)
                 }
                 .buttonStyle(.plain)
-                .onAppear { if r.id == model.results.last?.id { Task { await model.loadMore() } } }
+                .onAppear { if r.id == model.visible.last?.id { Task { await model.loadMore() } } }
             }
         }
     }
@@ -231,7 +281,7 @@ struct DiscoverView: View {
         if model.loading {
             HStack { Spacer(); ProgressView("Loading…"); Spacer() }
                 .padding(.vertical, 30)
-        } else if model.loadedOnce && model.results.isEmpty && model.rated.isEmpty {
+        } else if model.loadedOnce && model.visible.isEmpty && model.rated.isEmpty {
             ContentUnavailableView("Nothing matches", systemImage: "tag.slash",
                                    description: Text("Try fewer tags, or turn on more sites in Settings › Sources."))
                 .padding(.top, 40)
@@ -255,12 +305,106 @@ struct DiscoverView: View {
     }
 }
 
+// MARK: - Presets
+
+struct PresetManagerSheet: View {
+    @Bindable var model: DiscoverModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var renaming: DiscoverModel.Preset?
+    @State private var newName = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(model.presets) { p in
+                    Button {
+                        newName = p.name
+                        renaming = p
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.name).foregroundStyle(.primary)
+                            Text(summary(p)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                    }
+                }
+                .onDelete { model.deletePresets(at: $0) }
+                .onMove { model.movePresets(from: $0, to: $1) }
+            }
+            .navigationTitle("Presets")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { EditButton() }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .alert("Rename preset", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Name", text: $newName)
+                Button("Save") { if let r = renaming { model.rename(r, to: newName) } }
+                Button("Cancel", role: .cancel) {}
+            }
+        }
+    }
+
+    private func summary(_ p: DiscoverModel.Preset) -> String {
+        var parts: [String] = []
+        if !p.include.isEmpty { parts.append("+ " + p.include.map(model.name(of:)).joined(separator: ", ")) }
+        if !p.exclude.isEmpty { parts.append("− " + p.exclude.map(model.name(of:)).joined(separator: ", ")) }
+        let levels = p.ratings.compactMap(ContentRating.init(rawValue:)).sorted().map(\.label)
+        if !levels.isEmpty { parts.append(levels.joined(separator: "/")) }
+        let langs = p.languages.compactMap(OriginalLanguage.init(rawValue:)).sorted()
+        if !langs.isEmpty && langs.count < OriginalLanguage.allCases.count { parts.append(langs.map(\.label).joined(separator: "/")) }
+        if let s = BrowseSort(rawValue: p.sort) { parts.append(s.label) }
+        return parts.joined(separator: " · ")
+    }
+}
+
 // MARK: - Tag picker
+
+/// Safe / Ecchi / Mature / R18, shown as the first group in the tags sheet.
+/// Levels turned off in Settings show a lock.
+struct ContentLevelPicker: View {
+    @Bindable var model: DiscoverModel
+    let allowedRatings: Set<ContentRating>
+    @State private var ratingLocked: ContentRating?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Content level").font(.headline)
+            Text("MangaDex's rating is used whenever the title is on MangaDex.")
+                .font(.footnote).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                ForEach(ContentRating.allCases) { r in
+                    let allowed = allowedRatings.contains(r)
+                    let on = allowed && model.effectiveRatings.contains(r)
+                    Button {
+                        if allowed { model.toggle(r) } else { ratingLocked = r }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if !allowed { Image(systemName: "lock.fill").font(.caption2) }
+                            Text(r.label)
+                        }
+                        .font(.subheadline)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(on ? Color.accentColor : Color(.secondarySystemFill), in: Capsule())
+                        .foregroundStyle(on ? .white : (allowed ? .primary : .secondary))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(r.detail)
+                }
+            }
+        }
+        .alert("\(ratingLocked?.label ?? "This rating") is turned off",
+               isPresented: Binding(get: { ratingLocked != nil }, set: { if !$0 { ratingLocked = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Turn it on first in Settings › Language and content. \(ratingLocked?.detail ?? "")")
+        }
+    }
+}
 
 struct TagPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var model: DiscoverModel
     let sources: [SourceID]
+    var allowedRatings: Set<ContentRating> = Set(ContentRating.allCases)
     @State private var filter = ""
 
     private var grouped: [(String, [MergedTag])] {
@@ -279,6 +423,9 @@ struct TagPickerSheet: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("Tap a tag once to require it, again to leave it out, and a third time to clear it. Tags that mean the same thing on different sites are merged.")
                         .font(.footnote).foregroundStyle(.secondary)
+                    if filter.isEmpty {
+                        ContentLevelPicker(model: model, allowedRatings: allowedRatings)
+                    }
                     if model.tags.isEmpty && model.loadingTags {
                         ProgressView("Loading tags from \(sources.count) sites…").frame(maxWidth: .infinity).padding(.top, 40)
                     } else if model.loadingTags {

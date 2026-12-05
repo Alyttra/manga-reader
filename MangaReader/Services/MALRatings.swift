@@ -22,7 +22,6 @@ final class MALRatings {
     private var inFlight: String?
     private var pumping = false
     private var saveScheduled = false
-    private var sent: [Date] = []
 
     private struct Request { var key: String; var titles: [String]; var malID: Int? }
 
@@ -87,18 +86,6 @@ final class MALRatings {
         return Date().timeIntervalSince(d) < (s >= 0 ? Self.scoreMaxAge : Self.missMaxAge)
     }
 
-    /// Waits until another request fits in Jikan's limits.
-    private func waitForSlot() async {
-        while true {
-            let now = Date()
-            sent.removeAll { now.timeIntervalSince($0) > 60 }
-            let lastSecond = sent.filter { now.timeIntervalSince($0) < 1 }.count
-            if sent.count < 55 && lastSecond < 3 { break }
-            try? await Task.sleep(for: .milliseconds(sent.count >= 55 ? 1000 : 350))
-        }
-        sent.append(Date())
-    }
-
     private func pump() {
         guard !pumping else { return }
         pumping = true
@@ -106,7 +93,7 @@ final class MALRatings {
             var failuresInARow = 0
             while let next = self.pending.popLast() {
                 if self.isFresh(next.key) { continue }
-                await self.waitForSlot()
+                await JikanPacer.shared.slot()
                 self.inFlight = next.key
                 let result = await MALLookup.score(titles: next.titles, malID: next.malID)
                 self.inFlight = nil
