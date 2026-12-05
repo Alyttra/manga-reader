@@ -32,9 +32,14 @@ struct SettingsView: View {
                     Toggle("Data saver (smaller MangaDex images)", isOn: $store.settings.dataSaver)
                 }
 
-                Section("Reading") {
-                    Picker("Default mode", selection: $store.settings.defaultReadingMode) {
-                        ForEach(ReadingMode.allCases) { Text($0.label).tag($0) }
+                Section {
+                    Picker("Swipe direction (all swiped titles)", selection: $store.settings.pageDirection) {
+                        ForEach(PageDirection.allCases) { Text($0.label).tag($0) }
+                    }
+                    Toggle("Vertical lock (keep the app in portrait)", isOn: $store.settings.portraitLock)
+                    VStack(alignment: .leading) {
+                        Text("Vertical scroll page width: \(Int((store.settings.stripWidth * 100).rounded()))%")
+                        Slider(value: $store.settings.stripWidth, in: Series.stripWidthRange, step: 0.05)
                     }
                     Picker("Page fit", selection: $store.settings.fitMode) {
                         ForEach(FitMode.allCases) { Text($0.label).tag($0) }
@@ -43,6 +48,10 @@ struct SettingsView: View {
                     Toggle("Preload the next chapter", isOn: $store.settings.preloadNextChapter)
                     Stepper(store.settings.downloadAhead == 0 ? "Download ahead: off" : "Download \(store.settings.downloadAhead) chapters ahead",
                             value: $store.settings.downloadAhead, in: 0...10)
+                } header: {
+                    Text("Reading")
+                } footer: {
+                    Text("Each title remembers scroll or swipe on its own. Manhwa, manhua and webtoons start in vertical scroll; manga start in swipe. Page width is the default for vertical scroll; change it for one title with the slider in the reader.")
                 }
 
                 Section {

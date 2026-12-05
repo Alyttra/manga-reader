@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct MangaReaderApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store: LibraryStore
     @State private var updater: LibraryUpdater
     @State private var downloads = DownloadManager()
@@ -21,6 +22,7 @@ struct MangaReaderApp: App {
                 .environment(downloads)
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
+                        OrientationLock.reapply()
                         Task { await updater.checkIfStale() }
                     } else {
                         store.save()
