@@ -31,6 +31,8 @@ enum ChapterService {
             switch perSource[id] {
             case .success(let list):
                 for m in list {
+                    // Sites sometimes list the same manga twice; duplicate ids crash SwiftUI grids.
+                    if results.contains(where: { r in r.links.contains { $0.id == m.id } }) { continue }
                     let titles = [m.title] + m.altTitles
                     if let i = results.firstIndex(where: { r in
                         !r.links.contains { $0.source == id } &&

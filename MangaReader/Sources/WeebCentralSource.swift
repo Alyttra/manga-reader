@@ -7,7 +7,7 @@ struct WeebCentralSource: MangaSource {
     let name = "WeebCentral"
     let defaultBaseURL = "https://weebcentral.com"
 
-    func search(_ query: String) async throws -> [SourceManga] {
+    @SoupActor func search(_ query: String) async throws -> [SourceManga] {
         let url = HTTP.url(baseURL + "/search/data", [
             ("author", ""), ("text", query), ("sort", "Best Match"), ("order", "Ascending"),
             ("official", "Any"), ("anime", "Any"), ("adult", "Any"), ("display_mode", "Full Display"),
@@ -32,7 +32,7 @@ struct WeebCentralSource: MangaSource {
         return order.compactMap { found[$0] }.filter { !$0.title.isEmpty }
     }
 
-    func chapters(for manga: SourceManga) async throws -> [SourceChapter] {
+    @SoupActor func chapters(for manga: SourceManga) async throws -> [SourceChapter] {
         let doc = try await HTTP.document(URL(string: "\(baseURL)/series/\(manga.ref)/full-chapter-list")!,
                                           headers: ["Referer": "\(baseURL)/series/\(manga.ref)", "HX-Request": "true"])
         var result: [SourceChapter] = []
@@ -48,7 +48,7 @@ struct WeebCentralSource: MangaSource {
         return result
     }
 
-    func pages(for chapter: SourceChapter) async throws -> [Page] {
+    @SoupActor func pages(for chapter: SourceChapter) async throws -> [Page] {
         let url = HTTP.url("\(baseURL)/chapters/\(chapter.ref)/images", [
             ("is_prev", "False"), ("current_page", "1"), ("reading_style", "long_strip"),
         ])
