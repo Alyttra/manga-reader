@@ -75,23 +75,54 @@ struct Page: Hashable {
     var headers: [String: String] = [:]
 }
 
+/// The mode the reader actually shows: a title's layout combined with the shared swipe direction.
 enum ReadingMode: String, Codable, CaseIterable, Identifiable {
     case pagedRTL, pagedLTR, vertical
     var id: String { rawValue }
+
+    init(layout: ReadingLayout, direction: PageDirection) {
+        switch layout {
+        case .vertical: self = .vertical
+        case .paged: self = direction == .rtl ? .pagedRTL : .pagedLTR
+        }
+    }
+}
+
+/// Saved per title: vertical scroll or page swipe.
+enum ReadingLayout: String, Codable, CaseIterable, Identifiable {
+    case paged, vertical
+    var id: String { rawValue }
     var label: String {
         switch self {
-        case .pagedRTL: return "Right to left (manga)"
-        case .pagedLTR: return "Left to right"
-        case .vertical: return "Vertical scroll (manhwa)"
+        case .paged: return "Swipe pages"
+        case .vertical: return "Vertical scroll"
         }
     }
     var icon: String {
         switch self {
-        case .pagedRTL: return "arrow.left.to.line"
-        case .pagedLTR: return "arrow.right.to.line"
-        case .vertical: return "arrow.down.to.line"
+        case .paged: return "book.pages"
+        case .vertical: return "arrow.up.and.down.text.horizontal"
         }
     }
+}
+
+/// One setting shared by every swiped title.
+enum PageDirection: String, Codable, CaseIterable, Identifiable {
+    case rtl, ltr
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .rtl: return "Right to left"
+        case .ltr: return "Left to right"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .rtl: return "arrow.left"
+        case .ltr: return "arrow.right"
+        }
+    }
+    var flipped: PageDirection { self == .rtl ? .ltr : .rtl }
 }
 
 enum FitMode: String, Codable, CaseIterable, Identifiable {
@@ -142,7 +173,8 @@ struct Series: Codable, Hashable, Identifiable {
     var readChapters: Set<String> = []
     var lastChapterKey: String?
     var lastPageIndex = 0
-    var readingMode: ReadingMode?
+    /// Scroll or swipe, once the user picks one for this title. Nil means use `autoLayout`.
+    var readingLayout: ReadingLayout?
     var chapterCount = 0
     var latestChapter: Double?
     /// Reading, read or dropped. Nil when the user hasn't set one.
@@ -181,18 +213,24 @@ struct Series: Codable, Hashable, Identifiable {
 
     var unreadCount: Int { max(0, chapterCount - readChapters.count) }
 
-    func effectiveReadingMode(default fallback: ReadingMode) -> ReadingMode {
-        if let readingMode { return readingMode }
+    /// Manhwa, manhua and webtoons start in vertical scroll; everything else starts in swipe.
+    var autoLayout: ReadingLayout {
         if let lang = originalLanguage?.lowercased(), lang.hasPrefix("ko") || lang.hasPrefix("zh") { return .vertical }
-        return fallback
+        let stripTags: Set<String> = ["longstrip", "manhwa", "manhua", "webtoon", "webtoons"]
+        if !genreKeys.isDisjoint(with: stripTags) { return .vertical }
+        return .paged
     }
+
+    var layout: ReadingLayout { readingLayout ?? autoLayout }
 
     // Tolerant decoding so new fields never wipe a saved library.
     enum CodingKeys: String, CodingKey {
         case id, title, altTitles, coverURL, coverSource, summary, authors, status, originalLanguage, links,
              preferredSources, chapterOverrides, inLibrary, dateAdded, lastRead, readChapters, lastChapterKey,
-             lastPageIndex, readingMode, chapterCount, latestChapter, readStatus, genres, genresChecked, knownChapters
+             lastPageIndex, readingLayout, chapterCount, latestChapter, readStatus, genres, genresChecked, knownChapters
     }
+
+    private enum LegacyKeys: String, CodingKey { case readingMode }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -214,7 +252,13 @@ struct Series: Codable, Hashable, Identifiable {
         readChapters = try c.decodeIfPresent(Set<String>.self, forKey: .readChapters) ?? []
         lastChapterKey = try c.decodeIfPresent(String.self, forKey: .lastChapterKey)
         lastPageIndex = try c.decodeIfPresent(Int.self, forKey: .lastPageIndex) ?? 0
-        readingMode = try? c.decodeIfPresent(ReadingMode.self, forKey: .readingMode)
+        if let saved = try? c.decodeIfPresent(ReadingLayout.self, forKey: .readingLayout) {
+            readingLayout = saved
+        } else if let legacy = try? decoder.container(keyedBy: LegacyKeys.self),
+                  let old = try? legacy.decodeIfPresent(ReadingMode.self, forKey: .readingMode) {
+            // Builds before per-title layouts stored the direction too; only the layout is kept.
+            readingLayout = old == .vertical ? .vertical : .paged
+        }
         chapterCount = try c.decodeIfPresent(Int.self, forKey: .chapterCount) ?? 0
         latestChapter = try c.decodeIfPresent(Double.self, forKey: .latestChapter)
         readStatus = try? c.decodeIfPresent(ReadStatus.self, forKey: .readStatus)
@@ -299,7 +343,10 @@ struct AppSettings: Codable, Equatable {
     var showErotica = false
     var showPornographic = false
     var dataSaver = false
-    var defaultReadingMode: ReadingMode = .pagedRTL
+    /// Swipe direction for every paged title. Shared, not per title, because it gets changed often.
+    var pageDirection: PageDirection = .rtl
+    /// Keeps the whole app in portrait, whatever the device's own rotation lock says.
+    var portraitLock = false
     var fitMode: FitMode = .screen
     var preloadPages = 6
     var preloadNextChapter = true
@@ -322,8 +369,10 @@ struct AppSettings: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case sourceOrder, disabledSources, language, showSuggestive, showErotica, showPornographic, dataSaver,
-             defaultReadingMode, fitMode, preloadPages, preloadNextChapter, downloadAhead, librarySort, domainOverrides
+             pageDirection, portraitLock, fitMode, preloadPages, preloadNextChapter, downloadAhead, librarySort, domainOverrides
     }
+
+    private enum LegacyKeys: String, CodingKey { case defaultReadingMode }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -335,7 +384,13 @@ struct AppSettings: Codable, Equatable {
         showErotica = (try? c.decodeIfPresent(Bool.self, forKey: .showErotica)) ?? d.showErotica
         showPornographic = (try? c.decodeIfPresent(Bool.self, forKey: .showPornographic)) ?? d.showPornographic
         dataSaver = (try? c.decodeIfPresent(Bool.self, forKey: .dataSaver)) ?? d.dataSaver
-        defaultReadingMode = (try? c.decodeIfPresent(ReadingMode.self, forKey: .defaultReadingMode)) ?? d.defaultReadingMode
+        if let dir = try? c.decodeIfPresent(PageDirection.self, forKey: .pageDirection) {
+            pageDirection = dir
+        } else if let legacy = try? decoder.container(keyedBy: LegacyKeys.self),
+                  (try? legacy.decodeIfPresent(ReadingMode.self, forKey: .defaultReadingMode)) == .pagedLTR {
+            pageDirection = .ltr
+        }
+        portraitLock = (try? c.decodeIfPresent(Bool.self, forKey: .portraitLock)) ?? d.portraitLock
         fitMode = (try? c.decodeIfPresent(FitMode.self, forKey: .fitMode)) ?? d.fitMode
         preloadPages = (try? c.decodeIfPresent(Int.self, forKey: .preloadPages)) ?? d.preloadPages
         preloadNextChapter = (try? c.decodeIfPresent(Bool.self, forKey: .preloadNextChapter)) ?? d.preloadNextChapter

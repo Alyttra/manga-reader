@@ -160,11 +160,13 @@ struct SeriesDetailView: View {
                     .onTapGesture { showFullSummary.toggle() }
             }
             Picker("Reading mode", selection: Binding(
-                get: { s.effectiveReadingMode(default: store.settings.defaultReadingMode) },
-                set: { m in store.mutate(seriesID) { $0.readingMode = m } })
+                get: { s.layout },
+                set: { l in store.mutate(seriesID) { $0.readingLayout = l } })
             ) {
-                ForEach(ReadingMode.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
+                ForEach(ReadingLayout.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
             }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 360)
         }
         .padding(.vertical, 6)
     }

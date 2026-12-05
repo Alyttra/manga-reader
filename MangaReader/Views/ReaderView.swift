@@ -38,7 +38,8 @@ struct ReaderView: View {
 
     private var series: Series? { store.series[seriesID] }
     private var chapter: MergedChapter { chapters[index] }
-    private var mode: ReadingMode { series?.effectiveReadingMode(default: store.settings.defaultReadingMode) ?? store.settings.defaultReadingMode }
+    private var layout: ReadingLayout { series?.layout ?? .paged }
+    private var mode: ReadingMode { ReadingMode(layout: layout, direction: store.settings.pageDirection) }
     private var fit: FitMode { store.settings.fitMode }
     private var hasNext: Bool { index + 1 < chapters.count }
 
@@ -182,15 +183,31 @@ struct ReaderView: View {
                         }
                     } label: { Image(systemName: "square.stack.3d.up").font(.title3) }
                 }
-                Menu {
-                    Picker("Reading mode", selection: Binding(
-                        get: { mode },
-                        set: { m in store.mutate(seriesID) { $0.readingMode = m } })
-                    ) {
-                        ForEach(ReadingMode.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
+                Button { setLayout(layout == .vertical ? .paged : .vertical) } label: {
+                    Image(systemName: layout == .vertical ? ReadingLayout.paged.icon : ReadingLayout.vertical.icon).font(.title3)
+                }
+                .accessibilityLabel(layout == .vertical ? "Switch to swipe pages" : "Switch to vertical scroll")
+                if layout == .paged {
+                    Button { store.settings.pageDirection = store.settings.pageDirection.flipped } label: {
+                        Image(systemName: store.settings.pageDirection == .rtl ? "arrow.left.square" : "arrow.right.square").font(.title3)
                     }
-                    Picker("Page fit", selection: Binding(get: { store.settings.fitMode }, set: { store.settings.fitMode = $0 })) {
-                        ForEach(FitMode.allCases) { Text($0.label).tag($0) }
+                    .accessibilityLabel("Swipe direction: \(store.settings.pageDirection.label)")
+                }
+                Button { store.settings.portraitLock.toggle() } label: {
+                    Image(systemName: store.settings.portraitLock ? "lock.rotation" : "lock.open.rotation").font(.title3)
+                }
+                .accessibilityLabel(store.settings.portraitLock ? "Vertical lock on" : "Vertical lock off")
+                Menu {
+                    Picker("This title", selection: Binding(get: { layout }, set: { setLayout($0) })) {
+                        ForEach(ReadingLayout.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
+                    }
+                    Picker("Swipe direction (all titles)", selection: Binding(
+                        get: { store.settings.pageDirection }, set: { store.settings.pageDirection = $0 })
+                    ) {
+                        ForEach(PageDirection.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
+                    }
+                    Toggle(isOn: Binding(get: { store.settings.portraitLock }, set: { store.settings.portraitLock = $0 })) {
+                        Label("Vertical lock", systemImage: "lock.rotation")
                     }
                 } label: { Image(systemName: "slider.horizontal.3").font(.title3) }
             }
@@ -223,6 +240,11 @@ struct ReaderView: View {
         }
         .foregroundStyle(.white)
         .tint(.white)
+    }
+
+    /// Remembered for this title only.
+    private func setLayout(_ l: ReadingLayout) {
+        store.mutate(seriesID) { $0.readingLayout = l }
     }
 
     private func handleTap(_ location: CGPoint, width: CGFloat) {
