@@ -67,23 +67,10 @@ final class DiscoverModel {
         loadingTags = true
         defer { loadingTags = false }
         let browsable = sources.compactMap { SourceRegistry.source($0) as? any TagBrowsable }
-        let fetched = await withTaskGroup(of: (SourceID, Result<[SourceTag], Error>).self) { group in
-            for src in browsable {
-                group.addTask {
-                    if !force, let cached = TagCache.load(src.id) { return (src.id, .success(cached)) }
-                    do {
-                        let t = try await src.fetchTags()
-                        if t.isEmpty { throw SourceError.parse("genre list") }
-                        TagCache.save(src.id, t)
-                        return (src.id, .success(t))
-                    } catch {
-                        // A stale list beats none.
-                        if let stale = TagCache.load(src.id, maxAge: .infinity) { return (src.id, .success(stale)) }
-                        return (src.id, .failure(error))
-                    }
-                }
-            }
-            group.addTask {
+        // One job per site plus one for MyAnimeList's genre list (nil = MyAnimeList).
+        let jobs: [(any TagBrowsable)?] = browsable.map { $0 } + [nil]
+        let results = await Parallel.map(jobs) { src -> (SourceID, Result<[SourceTag], Error>) in
+            guard let src else {
                 if !force, let cached = TagCache.load("mal") { return ("mal", .success(cached)) }
                 do {
                     let g = try await MyAnimeList.genres()
@@ -93,10 +80,19 @@ final class DiscoverModel {
                     return ("mal", .failure(error))
                 }
             }
-            var out: [SourceID: Result<[SourceTag], Error>] = [:]
-            for await (id, r) in group { out[id] = r }
-            return out
+            if !force, let cached = TagCache.load(src.id) { return (src.id, .success(cached)) }
+            do {
+                let t = try await src.fetchTags()
+                if t.isEmpty { throw SourceError.parse("genre list") }
+                TagCache.save(src.id, t)
+                return (src.id, .success(t))
+            } catch {
+                // A stale list beats none.
+                if let stale = TagCache.load(src.id, maxAge: .infinity) { return (src.id, .success(stale)) }
+                return (src.id, .failure(error))
+            }
         }
+        let fetched = Dictionary(results, uniquingKeysWith: { a, _ in a })
         var cats: [SourceID: [SourceTag]] = [:]
         var fails: [SourceID: String] = [:]
         for (id, r) in fetched {
@@ -206,17 +202,12 @@ final class DiscoverModel {
             guard let src = SourceRegistry.source(id) as? any TagBrowsable, let p = plans[id] else { return nil }
             return (id, src, p, (pages[id] ?? 0) + 1)
         }
-        let fetched = await withTaskGroup(of: (SourceID, Result<[BrowseHit], Error>).self) { group in
-            for (id, src, p, page) in jobs {
-                group.addTask {
-                    do { return (id, .success(try await src.browse(include: p.include, exclude: p.exclude, sort: sort, page: page))) }
-                    catch { return (id, .failure(error)) }
-                }
-            }
-            var out: [SourceID: Result<[BrowseHit], Error>] = [:]
-            for await (id, r) in group { out[id] = r }
-            return out
+        let results = await Parallel.map(jobs) { job -> (SourceID, Result<[BrowseHit], Error>) in
+            let (id, src, p, page) = job
+            do { return (id, .success(try await src.browse(include: p.include, exclude: p.exclude, sort: sort, page: page))) }
+            catch { return (id, .failure(error)) }
         }
+        let fetched = Dictionary(results, uniquingKeysWith: { a, _ in a })
         guard gen == generation else { return }
         for id in active {
             switch fetched[id] {
