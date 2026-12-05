@@ -192,3 +192,32 @@ private struct MDTag: Decodable {
     let id: String
     let attributes: Attributes
 }
+
+// MARK: - Works by author
+
+extension MangaDexSource: AuthorSearchable {
+    func works(byAuthor name: String) async throws -> [SourceManga] {
+        let found = try await HTTP.json(MDList<MDAuthor>.self, HTTP.url(api + "/author", [("name", name), ("limit", "10")]),
+                                        headers: headers)
+        let want = TitleMatcher.normalize(name)
+        var ids = found.data.filter { TitleMatcher.normalize($0.attributes.name) == want }.map(\.id)
+        if ids.isEmpty, let first = found.data.first { ids = [first.id] }
+        var out: [SourceManga] = []
+        for authorID in ids.prefix(3) {
+            var q: [(String, String)] = [
+                ("authorOrArtist", authorID), ("limit", "100"), ("includes[]", "cover_art"), ("includes[]", "author"),
+                ("order[followedCount]", "desc"),
+            ]
+            q += SourceConfig.contentRatings.map { ("contentRating[]", $0) }
+            let list = try await HTTP.json(MDList<MDManga>.self, HTTP.url(api + "/manga", q), headers: headers)
+            for m in list.data where !out.contains(where: { $0.ref == m.id }) { out.append(toManga(m)) }
+        }
+        return out
+    }
+}
+
+private struct MDAuthor: Decodable {
+    struct Attributes: Decodable { let name: String }
+    let id: String
+    let attributes: Attributes
+}

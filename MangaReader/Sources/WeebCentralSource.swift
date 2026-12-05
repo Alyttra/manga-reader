@@ -105,6 +105,11 @@ extension WeebCentralSource: TagBrowsable {
         ]
         q += include.map { ("included_tag", $0.value) }
         q += exclude.map { ("excluded_tag", $0.value) }
+        return try await searchData(q).map { BrowseHit(manga: $0) }
+    }
+
+    /// Runs the site's /search/data endpoint and reads the series cards.
+    @SoupActor fileprivate func searchData(_ q: [(String, String)]) async throws -> [SourceManga] {
         let doc = try await HTTP.document(HTTP.url(baseURL + "/search/data", q),
                                           headers: ["Referer": baseURL + "/search", "HX-Request": "true"])
         var order: [String] = []
@@ -123,6 +128,16 @@ extension WeebCentralSource: TagBrowsable {
             }
             found[ref] = m
         }
-        return order.compactMap { found[$0] }.filter { !$0.title.isEmpty }.map { BrowseHit(manga: $0) }
+        return order.compactMap { found[$0] }.filter { !$0.title.isEmpty }
+    }
+}
+
+extension WeebCentralSource: AuthorSearchable {
+    @SoupActor func works(byAuthor name: String) async throws -> [SourceManga] {
+        let q: [(String, String)] = [
+            ("limit", "64"), ("offset", "0"), ("author", name), ("text", ""), ("sort", "Popularity"), ("order", "Descending"),
+            ("official", "Any"), ("anime", "Any"), ("adult", "Any"), ("display_mode", "Full Display"),
+        ]
+        return try await searchData(q)
     }
 }

@@ -32,9 +32,12 @@ struct SeriesDetailView: View {
         return ChapterService.merge(lists, order: store.sourceOrder(for: s), overrides: s.chapterOverrides)
     }
 
+    @State private var authorShown: String?
+
     var body: some View {
         if let s = series {
             content(s)
+                .navigationDestination(item: $authorShown) { AuthorWorksView(name: $0) }
         } else {
             ContentUnavailableView("Manga not found", systemImage: "questionmark.folder")
         }
@@ -133,7 +136,7 @@ struct SeriesDetailView: View {
                     MALScoreBadge(title: s.title, altTitles: s.altTitles, malID: s.links.lazy.compactMap(\.malID).first,
                                   contentRating: ContentRating.of(s.links))
                     MALProblemLine(title: s.title)
-                    if !s.authors.isEmpty { Text(s.authors.joined(separator: ", ")).foregroundStyle(.secondary) }
+                    AuthorLinks(authors: s.authors, chosen: $authorShown)
                     if let st = s.status { Text(st).font(.caption).foregroundStyle(.secondary) }
                     Spacer(minLength: 8)
                     Button {
