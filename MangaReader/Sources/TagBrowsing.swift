@@ -29,7 +29,7 @@ enum BrowseSort: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-/// Content levels Safe / Suggestive / Ecchi / Mature, matching MangaDex's safe / suggestive / erotica /
+/// Content levels Safe / Ecchi / Mature / R18, matching MangaDex's safe / suggestive / erotica /
 /// pornographic ratings. Other sites are rated from their genres (Ecchi, Mature, Smut, Hentai…).
 enum ContentRating: String, Codable, CaseIterable, Identifiable, Comparable {
     case safe, suggestive, erotica, pornographic
@@ -37,17 +37,17 @@ enum ContentRating: String, Codable, CaseIterable, Identifiable, Comparable {
     var label: String {
         switch self {
         case .safe: return "Safe"
-        case .suggestive: return "Suggestive"
-        case .erotica: return "Ecchi"
-        case .pornographic: return "Mature"
+        case .suggestive: return "Ecchi"
+        case .erotica: return "Mature"
+        case .pornographic: return "R18"
         }
     }
     var detail: String {
         switch self {
         case .safe: return "No sexual content"
-        case .suggestive: return "Light fan service (MangaDex: Suggestive)"
+        case .suggestive: return "Fan service and ecchi (MangaDex: Suggestive)"
         case .erotica: return "Sexual content, no explicit sex (MangaDex: Erotica)"
-        case .pornographic: return "Explicit, 18+ (MangaDex: Pornographic)"
+        case .pornographic: return "Explicit sex, 18+ (MangaDex: Pornographic)"
         }
     }
     private var order: Int { Self.allCases.firstIndex(of: self)! }
@@ -57,9 +57,9 @@ enum ContentRating: String, Codable, CaseIterable, Identifiable, Comparable {
     var tagKeys: Set<String> {
         switch self {
         case .safe: return []
-        case .suggestive: return ["suggestive", "fanservice"]
-        case .erotica: return ["ecchi", "erotica"]
-        case .pornographic: return ["mature", "hentai", "smut", "adult", "pornographic", "porn", "18", "r18", "explicit"]
+        case .suggestive: return ["ecchi", "suggestive", "fanservice"]
+        case .erotica: return ["mature", "erotica"]
+        case .pornographic: return ["hentai", "smut", "adult", "pornographic", "porn", "18", "r18", "explicit"]
         }
     }
 
