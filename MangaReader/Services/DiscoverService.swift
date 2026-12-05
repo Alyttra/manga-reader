@@ -61,49 +61,48 @@ final class DiscoverModel {
 
     // MARK: Tag catalogs
 
-    /// Loads each enabled site's tags (cached for three days) and merges them.
+    private var tagGeneration = 0
+    private var tagTask: Task<Void, Never>?
+
+    /// Loads each enabled site's tags and waits for all of them.
     func loadTags(sources: [SourceID], force: Bool = false) async {
+        await startTags(sources: sources, force: force).value
+    }
+
+    /// Starts loading each enabled site's tags (cached for three days). Each site's list is merged in as soon as it arrives.
+    @discardableResult
+    func startTags(sources: [SourceID], force: Bool = false) -> Task<Void, Never> {
         self.sources = sources
+        tagGeneration += 1
+        let g = tagGeneration
+        let ids = sources.filter { SourceRegistry.source($0) is any TagBrowsable }
+        catalogs = catalogs.filter { ids.contains($0.key) }
+        tagFailures = [:]
+        tags = TagMerger.merge(catalogs, order: sources)
         loadingTags = true
-        defer { loadingTags = false }
-        let browsable = sources.compactMap { SourceRegistry.source($0) as? any TagBrowsable }
-        // One job per site plus one for MyAnimeList's genre list (nil = MyAnimeList).
-        let jobs: [(any TagBrowsable)?] = browsable.map { $0 } + [nil]
-        let results = await Parallel.map(jobs) { src -> (SourceID, Result<[SourceTag], Error>) in
-            guard let src else {
-                if !force, let cached = TagCache.load("mal") { return ("mal", .success(cached)) }
-                do {
-                    let g = try await MyAnimeList.genres()
-                    TagCache.save("mal", g)
-                    return ("mal", .success(g))
-                } catch {
-                    return ("mal", .failure(error))
+        let task = Task {
+            // One task per site, all on the main actor; only the network/parsing work runs elsewhere.
+            var jobs: [Task<Void, Never>] = ids.map { id in
+                Task {
+                    let r = await DiscoverFetch.tags(id, force: force)
+                    guard g == self.tagGeneration else { return }
+                    switch r {
+                    case .success(let t): self.catalogs[id] = t; self.tagFailures[id] = nil
+                    case .failure(let e): self.tagFailures[id] = e.localizedDescription
+                    }
+                    self.tags = TagMerger.merge(self.catalogs, order: self.sources)
                 }
             }
-            if !force, let cached = TagCache.load(src.id) { return (src.id, .success(cached)) }
-            do {
-                let t = try await src.fetchTags()
-                if t.isEmpty { throw SourceError.parse("genre list") }
-                TagCache.save(src.id, t)
-                return (src.id, .success(t))
-            } catch {
-                // A stale list beats none.
-                if let stale = TagCache.load(src.id, maxAge: .infinity) { return (src.id, .success(stale)) }
-                return (src.id, .failure(error))
-            }
+            jobs.append(Task {
+                if case .success(let t) = await DiscoverFetch.malGenres(force: force), g == self.tagGeneration {
+                    self.malGenres = t
+                }
+            })
+            for j in jobs { await j.value }
+            if g == self.tagGeneration { self.loadingTags = false }
         }
-        let fetched = Dictionary(results, uniquingKeysWith: { a, _ in a })
-        var cats: [SourceID: [SourceTag]] = [:]
-        var fails: [SourceID: String] = [:]
-        for (id, r) in fetched {
-            switch r {
-            case .success(let t): if id == "mal" { malGenres = t } else { cats[id] = t }
-            case .failure(let e): if id != "mal" { fails[id] = e.localizedDescription }
-            }
-        }
-        catalogs = cats
-        tagFailures = fails
-        tags = TagMerger.merge(cats, order: sources)
+        tagTask = task
+        return task
     }
 
     // MARK: Browsing
@@ -134,6 +133,14 @@ final class DiscoverModel {
         loading = false
         loadedOnce = true
 
+        let gen = generation
+        if !(include.isEmpty && exclude.isEmpty), let tagTask {
+            loading = true
+            await tagTask.value
+            guard gen == generation else { return }
+            loading = false
+        }
+
         if sort == .rating {
             let malKeys = Set(malGenres.map(\.key))
             ignoredForRating = (include.union(exclude)).filter { !malKeys.contains($0) }.map(name(of:)).sorted()
@@ -141,8 +148,8 @@ final class DiscoverModel {
         } else {
             for id in sources {
                 guard let src = SourceRegistry.source(id) as? any TagBrowsable else { continue }
-                guard let catalog = catalogs[id] else {
-                    if tagFailures[id] != nil { skipped[id] = "Its tag list didn't load." }
+                guard let catalog = catalogs[id] ?? (include.isEmpty && exclude.isEmpty ? [] : nil) else {
+                    skipped[id] = "Its tag list didn't load."
                     continue
                 }
                 switch plan(src.tagCapabilities, catalog: catalog) {
@@ -198,32 +205,29 @@ final class DiscoverModel {
     private func loadSources(_ gen: Int) async {
         let active = sources.filter { plans[$0] != nil && !exhausted.contains($0) }
         let sort = self.sort
-        let jobs: [(SourceID, any TagBrowsable, Plan, Int)] = active.compactMap { id in
-            guard let src = SourceRegistry.source(id) as? any TagBrowsable, let p = plans[id] else { return nil }
-            return (id, src, p, (pages[id] ?? 0) + 1)
-        }
-        let responses = await Parallel.map(jobs) { job -> (SourceID, Result<[BrowseHit], Error>) in
-            let (id, src, p, page) = job
-            do { return (id, .success(try await src.browse(include: p.include, exclude: p.exclude, sort: sort, page: page))) }
-            catch { return (id, .failure(error)) }
-        }
-        let fetched = Dictionary(responses, uniquingKeysWith: { a, _ in a })
-        guard gen == generation else { return }
-        for id in active {
-            switch fetched[id] {
-            case .success(let hits):
-                pages[id, default: 0] += 1
-                let fresh = hits.filter { seen[id, default: []].insert($0.manga.ref).inserted }
-                if fresh.isEmpty { exhausted.insert(id); continue }
-                let p = plans[id]!
-                for h in fresh where keep(h, p) { ChapterService.add(h.manga, to: &results) }
-            case .failure(let e):
-                failures[id] = e.localizedDescription
-                exhausted.insert(id)
-            case nil:
-                exhausted.insert(id)
+        // Each site's page is added to the grid as soon as it arrives.
+        let jobs: [Task<Void, Never>] = active.map { id in
+            let p = plans[id]!
+            let page = (pages[id] ?? 0) + 1
+            return Task {
+                let r = await DiscoverFetch.browse(id, include: p.include, exclude: p.exclude, sort: sort, page: page)
+                guard gen == self.generation else { return }
+                switch r {
+                case .success(let hits):
+                    self.pages[id] = page
+                    var seenHere = self.seen[id] ?? []
+                    let fresh = hits.filter { seenHere.insert($0.manga.ref).inserted }
+                    self.seen[id] = seenHere
+                    if fresh.isEmpty { self.exhausted.insert(id); return }
+                    for h in fresh where self.keep(h, p) { ChapterService.add(h.manga, to: &self.results) }
+                case .failure(let e):
+                    self.failures[id] = e.localizedDescription
+                    self.exhausted.insert(id)
+                }
             }
         }
+        for j in jobs { await j.value }
+        guard gen == generation else { return }
         hasMore = sources.contains { plans[$0] != nil && !exhausted.contains($0) }
     }
 
@@ -238,7 +242,7 @@ final class DiscoverModel {
         let inc = include.compactMap { byKey[$0] }
         let exc = exclude.compactMap { byKey[$0] }
         do {
-            let page = try await MyAnimeList.topRated(include: inc, exclude: exc, page: malPage + 1, sfw: !allowAdult)
+            let page = try await DiscoverFetch.rated(include: inc, exclude: exc, page: malPage + 1, sfw: !allowAdult)
             guard gen == generation else { return }
             malPage += 1
             let known = Set(rated.map(\.malID))
@@ -256,7 +260,11 @@ final class DiscoverModel {
         var queries = [m.title]
         if let en = m.englishTitle, en != m.title { queries.append(en) }
         for q in queries {
-            let (found, _) = await ChapterService.search(q, sources: sources)
+            var found: [ChapterService.SearchResult] = []
+            let jobs = sources.map { id in Task { await ChapterService.searchOne(id, q) } }
+            for j in jobs {
+                if case .success(let list) = await j.value { for x in list { ChapterService.add(x, to: &found) } }
+            }
             if let hit = found.first(where: { TitleMatcher.matches($0.links.flatMap { [$0.title] + $0.altTitles }, m.allTitles) }) {
                 return hit.links
             }
@@ -278,6 +286,54 @@ final class DiscoverModel {
         include = Set(d.stringArray(forKey: "discover.include") ?? [])
         exclude = Set(d.stringArray(forKey: "discover.exclude") ?? [])
         sort = d.string(forKey: "discover.sort").flatMap(BrowseSort.init(rawValue:)) ?? .popular
+    }
+}
+
+/// The network and parsing side of Discover. Nothing here touches the model, so it is safe off the main actor.
+enum DiscoverFetch {
+    /// How long one site gets before it's skipped.
+    static let timeout: Double = 12
+
+    static func tags(_ id: SourceID, force: Bool) async -> Result<[SourceTag], Error> {
+        guard let src = SourceRegistry.source(id) as? any TagBrowsable else { return .success([]) }
+        if !force, let cached = TagCache.load(id) { return .success(cached) }
+        do {
+            let t = try await withTimeout(timeout) { try await src.fetchTags() }
+            if t.isEmpty { throw SourceError.parse("genre list") }
+            TagCache.save(id, t)
+            return .success(t)
+        } catch {
+            // A stale list beats none.
+            if let stale = TagCache.load(id, maxAge: .infinity) { return .success(stale) }
+            return .failure(error)
+        }
+    }
+
+    static func malGenres(force: Bool) async -> Result<[SourceTag], Error> {
+        if !force, let cached = TagCache.load("mal") { return .success(cached) }
+        do {
+            let g = try await withTimeout(timeout) { try await MyAnimeList.genres() }
+            TagCache.save("mal", g)
+            return .success(g)
+        } catch {
+            if let stale = TagCache.load("mal", maxAge: .infinity) { return .success(stale) }
+            return .failure(error)
+        }
+    }
+
+    static func browse(_ id: SourceID, include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int) async -> Result<[BrowseHit], Error> {
+        guard let src = SourceRegistry.source(id) as? any TagBrowsable else { return .success([]) }
+        do {
+            return .success(try await withTimeout(timeout) {
+                try await src.browse(include: include, exclude: exclude, sort: sort, page: page)
+            })
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    static func rated(include: [String], exclude: [String], page: Int, sfw: Bool) async throws -> (items: [RatedManga], hasNext: Bool) {
+        try await withTimeout(15) { try await MyAnimeList.topRated(include: include, exclude: exclude, page: page, sfw: sfw) }
     }
 }
 

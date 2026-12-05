@@ -44,7 +44,8 @@ struct DiscoverView: View {
         }
         .onChange(of: model.sort) { _, _ in Task { await reload() } }
         .task {
-            if model.tags.isEmpty { await model.loadTags(sources: enabled) }
+            // Tags and results load side by side; each site shows up as soon as it answers.
+            if model.tags.isEmpty && !model.loadingTags { model.startTags(sources: enabled) }
             if !model.loadedOnce { await reload() }
         }
         .refreshable { await reload() }
@@ -181,8 +182,8 @@ struct DiscoverView: View {
     }
 
     @ViewBuilder private var footer: some View {
-        if model.loading || model.loadingTags {
-            HStack { Spacer(); ProgressView(model.loadingTags ? "Loading tags…" : "Loading…"); Spacer() }
+        if model.loading {
+            HStack { Spacer(); ProgressView("Loading…"); Spacer() }
                 .padding(.vertical, 30)
         } else if model.loadedOnce && model.results.isEmpty && model.rated.isEmpty {
             ContentUnavailableView("Nothing matches", systemImage: "tag.slash",
@@ -234,6 +235,11 @@ struct TagPickerSheet: View {
                         .font(.footnote).foregroundStyle(.secondary)
                     if model.tags.isEmpty && model.loadingTags {
                         ProgressView("Loading tags from \(sources.count) sites…").frame(maxWidth: .infinity).padding(.top, 40)
+                    } else if model.loadingTags {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("More tags are still arriving from slower sites.").font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                     ForEach(grouped, id: \.0) { group, tags in
                         VStack(alignment: .leading, spacing: 8) {
