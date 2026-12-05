@@ -20,6 +20,8 @@ class _GridPageState extends State<GridPage> {
   final _items = <MdManga>[];
   final _scroll = ScrollController();
   bool _loading = false, _end = false, _stripOnly = false;
+  bool _hasChapters = true; // only titles with English chapters readable here
+  int _fetched = 0; // titles fetched from MangaDex so far (before filtering)
   String? _error;
   String _query = '';
 
@@ -42,6 +44,7 @@ class _GridPageState extends State<GridPage> {
   Future<void> _reload() async {
     setState(() {
       _items.clear();
+      _fetched = 0;
       _end = false;
       _error = null;
     });
@@ -53,19 +56,29 @@ class _GridPageState extends State<GridPage> {
     if (_loading || _end) return;
     setState(() => _loading = true);
     try {
-      final page = _query.isNotEmpty
-          ? await MangaDex.search(_query)
-          : await MangaDex.popular(offset: _items.length, longStripOnly: _stripOnly);
+      var page = _query.isNotEmpty
+          ? await MangaDex.search(_query, hasChapters: _hasChapters)
+          : await MangaDex.popular(offset: _fetched, longStripOnly: _stripOnly, hasChapters: _hasChapters);
+      final raw = page.length;
+      if (_hasChapters && page.isNotEmpty) {
+        final ok = await MangaDex.readableIds([for (final m in page) m.id]);
+        page = page.where((m) => ok.contains(m.id)).toList();
+      }
       if (!mounted) return;
       setState(() {
+        _fetched += raw;
         _items.addAll(page);
-        // Search returns one page; the popular list stops at 600 titles.
-        _end = _query.isNotEmpty || page.isEmpty || _items.length >= 600;
+        // Search returns one page; the popular list stops after 600 titles.
+        _end = _query.isNotEmpty || raw == 0 || _fetched >= 600;
       });
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+    // If filtering left too few titles to scroll, fetch the next batch straight away.
+    if (mounted && _error == null && !_end && _items.length < 24) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _more());
     }
   }
 
@@ -121,20 +134,32 @@ class _GridPageState extends State<GridPage> {
                   },
                 ),
                 const SizedBox(height: 6),
-                Row(
-                  children: [
-                    FilterChip(
-                      label: const Text('Long strip only'),
-                      selected: _stripOnly,
-                      onSelected: (v) {
-                        _stripOnly = v;
-                        _query = '';
-                        _reload();
-                      },
-                    ),
-                    const Spacer(),
-                    Text('${_items.length} titles', style: Theme.of(context).textTheme.bodySmall),
-                  ],
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      FilterChip(
+                        label: const Text('Long strip only'),
+                        selected: _stripOnly,
+                        onSelected: (v) {
+                          _stripOnly = v;
+                          _query = '';
+                          _reload();
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                      FilterChip(
+                        label: const Text('Has English chapters'),
+                        selected: _hasChapters,
+                        onSelected: (v) {
+                          _hasChapters = v;
+                          _reload();
+                        },
+                      ),
+                      const SizedBox(width: 12),
+                      Text('${_items.length} titles', style: Theme.of(context).textTheme.bodySmall),
+                    ],
+                  ),
                 ),
               ],
             ),

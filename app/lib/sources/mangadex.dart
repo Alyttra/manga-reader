@@ -32,14 +32,19 @@ class MangaDex {
   static const headers = {'User-Agent': Net.appUA};
   static const _ratings = ['safe', 'suggestive'];
 
-  static Future<List<MdManga>> popular({int offset = 0, int limit = 60, bool longStripOnly = false}) async {
+  static Future<List<MdManga>> popular({
+    int offset = 0,
+    int limit = 60,
+    bool longStripOnly = false,
+    bool hasChapters = true,
+  }) async {
     final q = <(String, String)>[
       ('limit', '$limit'),
       ('offset', '$offset'),
       ('includes[]', 'cover_art'),
       ('order[followedCount]', 'desc'),
-      ('availableTranslatedLanguage[]', 'en'),
-      ('hasAvailableChapters', 'true'),
+      if (hasChapters) ('availableTranslatedLanguage[]', 'en'),
+      if (hasChapters) ('hasAvailableChapters', 'true'),
       for (final r in _ratings) ('contentRating[]', r),
       // "Long Strip" format tag.
       if (longStripOnly) ('includedTags[]', '3e2b8dae-350e-4ab8-a8ce-016e844b9f0d'),
@@ -48,9 +53,11 @@ class MangaDex {
     return [for (final m in (json['data'] as List)) _manga(m)];
   }
 
-  static Future<List<MdManga>> search(String text) async {
+  static Future<List<MdManga>> search(String text, {bool hasChapters = true}) async {
     final q = <(String, String)>[
       ('title', text),
+      if (hasChapters) ('availableTranslatedLanguage[]', 'en'),
+      if (hasChapters) ('hasAvailableChapters', 'true'),
       ('limit', '30'),
       ('includes[]', 'cover_art'),
       ('order[relevance]', 'desc'),
@@ -98,6 +105,8 @@ class MangaDex {
         ('limit', '500'),
         ('offset', '$offset'),
         ('includes[]', 'scanlation_group'),
+        ('includeExternalUrl', '0'),
+        ('includeEmptyPages', '0'),
         for (final r in ['safe', 'suggestive', 'erotica', 'pornographic']) ('contentRating[]', r),
       ];
       final json = await Net.json(Net.url('$_api/manga/$mangaId/feed', q), headers: headers);
@@ -118,6 +127,42 @@ class MangaDex {
       if (offset + 500 >= total || data.isEmpty) break;
     }
     return out;
+  }
+
+  /// Which of [ids] have at least one English chapter readable on MangaDex itself.
+  ///
+  /// MangaDex's own "has chapters" filter also counts chapters that only link out to an
+  /// official site (e.g. MANGA Plus), which can't be read here. This asks the chapter
+  /// list for all titles at once, leaving out link-only and empty chapters; titles seen
+  /// in the answer are readable, and the rest are asked again until nothing new turns up.
+  static Future<Set<String>> readableIds(List<String> ids) async {
+    final readable = <String>{};
+    var remaining = ids.toSet();
+    for (var round = 0; round < 8 && remaining.isNotEmpty; round++) {
+      final q = <(String, String)>[
+        for (final id in remaining) ('manga[]', id),
+        ('translatedLanguage[]', 'en'),
+        ('includeExternalUrl', '0'),
+        ('includeEmptyPages', '0'),
+        ('limit', '100'),
+        ('order[readableAt]', 'desc'),
+        for (final r in ['safe', 'suggestive', 'erotica', 'pornographic']) ('contentRating[]', r),
+      ];
+      final json = await Net.json(Net.url('$_api/chapter', q), headers: headers);
+      final found = <String>{};
+      for (final c in (json['data'] as List)) {
+        for (final r in (c['relationships'] as List? ?? [])) {
+          if (r['type'] == 'manga') found.add(r['id'] as String);
+        }
+      }
+      final fresh = found.intersection(remaining);
+      if (fresh.isEmpty) break;
+      readable.addAll(fresh);
+      remaining = remaining.difference(fresh);
+      // Fewer than a full page means every readable title has been seen.
+      if ((json['data'] as List).length < 100) break;
+    }
+    return readable;
   }
 
   /// Full-quality page image URLs for a chapter.
