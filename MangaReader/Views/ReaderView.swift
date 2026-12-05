@@ -132,11 +132,6 @@ struct ReaderView: View {
             let keep = spot.id
             Task { try? await Task.sleep(for: .milliseconds(50)); position = keep }
         }
-        .task {
-            // The reader is its own full-screen presentation; make sure the vertical lock covers it too.
-            try? await Task.sleep(for: .milliseconds(300))
-            OrientationLock.reapply()
-        }
         .onDisappear { store.save() }
     }
 
@@ -300,10 +295,6 @@ struct ReaderView: View {
                     }
                     .accessibilityLabel("Swipe direction: \(store.settings.pageDirection.label)")
                 }
-                Button { store.settings.portraitLock.toggle() } label: {
-                    Image(systemName: store.settings.portraitLock ? "lock.rotation" : "lock.open.rotation").font(.title3)
-                }
-                .accessibilityLabel(store.settings.portraitLock ? "Vertical lock on" : "Vertical lock off")
                 Menu {
                     Picker("This title", selection: Binding(get: { layout }, set: { setLayout($0) })) {
                         ForEach(ReadingLayout.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
@@ -312,9 +303,6 @@ struct ReaderView: View {
                         get: { store.settings.pageDirection }, set: { store.settings.pageDirection = $0 })
                     ) {
                         ForEach(PageDirection.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
-                    }
-                    Toggle(isOn: Binding(get: { store.settings.portraitLock }, set: { store.settings.portraitLock = $0 })) {
-                        Label("Vertical lock", systemImage: "lock.rotation")
                     }
                     Picker("Page fit", selection: Binding(get: { store.settings.fitMode }, set: { store.settings.fitMode = $0 })) {
                         ForEach(FitMode.allCases) { Text($0.label).tag($0) }

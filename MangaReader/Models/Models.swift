@@ -355,8 +355,6 @@ struct AppSettings: Codable, Equatable {
     var dataSaver = false
     /// Swipe direction for every paged title. Shared, not per title, because it gets changed often.
     var pageDirection: PageDirection = .rtl
-    /// Keeps the whole app in portrait, whatever the device's own rotation lock says.
-    var portraitLock = false
     /// Default vertical-scroll page width, as a share of the screen (titles can override it).
     var stripWidth = 1.0
     var fitMode: FitMode = .screen
@@ -381,7 +379,7 @@ struct AppSettings: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case sourceOrder, disabledSources, language, showSuggestive, showErotica, showPornographic, dataSaver,
-             pageDirection, portraitLock, stripWidth, fitMode, preloadPages, preloadNextChapter, downloadAhead, librarySort, domainOverrides
+             pageDirection, stripWidth, fitMode, preloadPages, preloadNextChapter, downloadAhead, librarySort, domainOverrides
     }
 
     private enum LegacyKeys: String, CodingKey { case defaultReadingMode }
@@ -402,7 +400,6 @@ struct AppSettings: Codable, Equatable {
                   (try? legacy.decodeIfPresent(ReadingMode.self, forKey: .defaultReadingMode)) == .pagedLTR {
             pageDirection = .ltr
         }
-        portraitLock = (try? c.decodeIfPresent(Bool.self, forKey: .portraitLock)) ?? d.portraitLock
         stripWidth = (try? c.decodeIfPresent(Double.self, forKey: .stripWidth)) ?? d.stripWidth
         fitMode = (try? c.decodeIfPresent(FitMode.self, forKey: .fitMode)) ?? d.fitMode
         preloadPages = (try? c.decodeIfPresent(Int.self, forKey: .preloadPages)) ?? d.preloadPages

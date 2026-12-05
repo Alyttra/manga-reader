@@ -36,7 +36,6 @@ struct SettingsView: View {
                     Picker("Swipe direction (all swiped titles)", selection: $store.settings.pageDirection) {
                         ForEach(PageDirection.allCases) { Text($0.label).tag($0) }
                     }
-                    Toggle("Vertical lock (keep the app in portrait)", isOn: $store.settings.portraitLock)
                     VStack(alignment: .leading) {
                         Text("Vertical scroll page width: \(Int((store.settings.stripWidth * 100).rounded()))%")
                         Slider(value: $store.settings.stripWidth, in: Series.stripWidthRange, step: 0.05)

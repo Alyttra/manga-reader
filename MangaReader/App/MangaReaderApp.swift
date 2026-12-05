@@ -22,7 +22,6 @@ struct MangaReaderApp: App {
                 .environment(downloads)
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
-                        OrientationLock.reapply()
                         Task { await updater.checkIfStale() }
                     } else {
                         store.save()
