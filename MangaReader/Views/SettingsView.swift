@@ -245,24 +245,22 @@ struct SourcesSettingsView: View {
         health = [:]
         store.settingsDidChange()
         let ids = store.settings.enabledOrder
-        await withTaskGroup(of: (SourceID, Health).self) { group in
-            for id in ids {
-                guard let src = SourceRegistry.source(id) else { continue }
-                group.addTask {
-                    do {
-                        var r = try await src.search("one piece")
-                        if r.isEmpty { r = try await src.search("the") }
-                        if r.isEmpty { r = try await src.search("a") }
-                        return (id, r.isEmpty ? .failed("Site answered, but no titles could be read. Its layout may have changed.") : .ok(r.count))
-                    } catch {
-                        return (id, .failed(error.localizedDescription))
-                    }
+        let tasks = ids.compactMap { id -> (SourceID, Task<Health, Never>)? in
+            guard let src = SourceRegistry.source(id) else { return nil }
+            return (id, Task.detached {
+                do {
+                    var r = try await src.search("one piece")
+                    if r.isEmpty { r = try await src.search("the") }
+                    if r.isEmpty { r = try await src.search("a") }
+                    return r.isEmpty ? Health.failed("Site answered, but no titles could be read. Its layout may have changed.") : Health.ok(r.count)
+                } catch {
+                    return Health.failed(error.localizedDescription)
                 }
-            }
-            for await (id, h) in group {
-                health[id] = h
-                checked += 1
-            }
+            })
+        }
+        for (id, task) in tasks {
+            health[id] = await task.value
+            checked += 1
         }
         checking = false
     }
