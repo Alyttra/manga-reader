@@ -186,7 +186,8 @@ struct DiscoverView: View {
                 } label: {
                     SeriesCard(title: r.title, coverURL: r.cover?.coverURL, coverSource: r.cover?.source,
                                sources: r.links.map(\.source),
-                               altTitles: r.links.flatMap { [$0.title] + $0.altTitles })
+                               altTitles: r.links.flatMap { [$0.title] + $0.altTitles },
+                               contentRating: ContentRating.of(r.links))
                 }
                 .buttonStyle(.plain)
                 .onAppear { if r.id == model.results.last?.id { Task { await model.loadMore() } } }
@@ -212,7 +213,10 @@ struct DiscoverView: View {
                                 }
                             }
                         Text(m.englishTitle ?? m.title).font(.subheadline.weight(.medium)).lineLimit(2)
-                        if let t = m.type { Text(t).font(.caption2).foregroundStyle(.secondary) }
+                        HStack(spacing: 4) {
+                            if let level = m.contentRating { ContentLevelBadge(level: level) }
+                            if let t = m.type { Text(t).font(.caption2).foregroundStyle(.secondary) }
+                        }
                     }
                 }
                 .buttonStyle(.plain)

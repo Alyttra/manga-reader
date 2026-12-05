@@ -63,6 +63,17 @@ enum ContentRating: String, Codable, CaseIterable, Identifiable, Comparable {
         }
     }
 
+    /// Short card label.
+    var badge: String { self == .pornographic ? "R18" : label }
+
+    /// The best-known level for a manga: MangaDex's own rating first, else the strongest any site gave.
+    static func of(_ links: [SourceManga]) -> ContentRating? {
+        if let md = links.first(where: { $0.source == "mangadex" })?.contentRating.flatMap(ContentRating.init(rawValue:)) {
+            return md
+        }
+        return links.compactMap { $0.contentRating.flatMap(ContentRating.init(rawValue:)) }.max()
+    }
+
     /// The rating a title gets from its tags: the strongest one any tag implies.
     static func from(tagKeys keys: Set<String>) -> ContentRating {
         for r in allCases.reversed() where !r.tagKeys.isDisjoint(with: keys) { return r }

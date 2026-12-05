@@ -11,6 +11,8 @@ final class MALRatings {
 
     /// Score by title key; -1 means MyAnimeList has no score (or no match) for it.
     private(set) var scores: [String: Double] = [:]
+    /// Content level by title key, from MyAnimeList's genres.
+    private(set) var levels: [String: ContentRating] = [:]
 
     private var dates: [String: Date] = [:]
     private var pending: [(key: String, titles: [String])] = []
@@ -31,6 +33,8 @@ final class MALRatings {
         guard let s = scores[Self.key(title)], s >= 0 else { return nil }
         return s
     }
+
+    func level(for title: String) -> ContentRating? { levels[Self.key(title)] }
 
     /// Asks for a score; it arrives through `scores`.
     func want(_ title: String, altTitles: [String] = []) {
@@ -55,6 +59,7 @@ final class MALRatings {
                 let k = Self.key(t)
                 guard !k.isEmpty else { continue }
                 scores[k] = s
+                levels[k] = m.contentRating
                 dates[k] = Date()
             }
         }
@@ -76,8 +81,9 @@ final class MALRatings {
                 let result = await MALLookup.score(titles: next.titles)
                 self.inFlight = nil
                 switch result {
-                case .found(let s):
+                case .found(let s, let level):
                     self.scores[next.key] = s ?? -1
+                    self.levels[next.key] = level
                     self.dates[next.key] = Date()
                     self.scheduleSave()
                 case .busy:
@@ -95,7 +101,7 @@ final class MALRatings {
 
     // MARK: Disk cache
 
-    private struct Stored: Codable { var s: Double; var d: Date }
+    private struct Stored: Codable { var s: Double; var d: Date; var r: String? }
 
     private func load() {
         guard let data = UserDefaults.standard.data(forKey: Self.defaultsKey),
@@ -103,6 +109,7 @@ final class MALRatings {
         for (k, v) in stored {
             scores[k] = v.s
             dates[k] = v.d
+            levels[k] = v.r.flatMap(ContentRating.init(rawValue:))
         }
     }
 
@@ -113,7 +120,7 @@ final class MALRatings {
             try? await Task.sleep(for: .seconds(5))
             self.saveScheduled = false
             var out: [String: Stored] = [:]
-            for (k, s) in self.scores { if let d = self.dates[k] { out[k] = Stored(s: s, d: d) } }
+            for (k, s) in self.scores { if let d = self.dates[k] { out[k] = Stored(s: s, d: d, r: self.levels[k]?.rawValue) } }
             if let data = try? JSONEncoder().encode(out) {
                 UserDefaults.standard.set(data, forKey: Self.defaultsKey)
             }
@@ -123,15 +130,15 @@ final class MALRatings {
 
 /// The network side: one Jikan title search, matched against every title we know for the manga.
 enum MALLookup {
-    enum Outcome { case found(Double?), busy, failed }
+    enum Outcome { case found(Double?, ContentRating?), busy, failed }
 
     static func score(titles: [String]) async -> Outcome {
-        guard let query = titles.first, !query.isEmpty else { return .found(nil) }
+        guard let query = titles.first, !query.isEmpty else { return .found(nil, nil) }
         do {
             let items = try await withTimeout(12) { try await MyAnimeList.search(query) }
             let notNovel = items.filter { !["Light Novel", "Novel"].contains($0.type ?? "") }
             let match = notNovel.first { TitleMatcher.matches($0.allTitles, titles) }
-            return .found(match?.score)
+            return .found(match?.score, match?.contentRating)
         } catch HTTPError.status(429, _) {
             return .busy
         } catch {
@@ -140,15 +147,18 @@ enum MALLookup {
     }
 }
 
-/// "★ 8.45" in the corner of a cover. Shows nothing until a score is known.
+/// "★ 8.45" and the content level (Safe / Ecchi / Mature / R18) in the corner of a cover.
+/// The level comes from the sites when they know it (MangaDex rates every title), else from MyAnimeList's genres.
 struct MALScoreBadge: View {
     let title: String
     var altTitles: [String] = []
+    /// The level the sites gave, if any.
+    var contentRating: ContentRating?
     @State private var ratings = MALRatings.shared
 
     var body: some View {
-        ZStack {
-            // Always present, so onAppear fires even before there's a score to show.
+        HStack(spacing: 4) {
+            // Always present, so onAppear fires even before there's anything to show.
             Color.clear.frame(width: 1, height: 1)
             if let s = ratings.score(for: title) {
                 Label(String(format: "%.2f", s), systemImage: "star.fill")
@@ -159,8 +169,33 @@ struct MALScoreBadge: View {
                     .background(Color.blue.opacity(0.9), in: Capsule())
                     .accessibilityLabel("MyAnimeList score \(String(format: "%.2f", s))")
             }
+            if let level = contentRating ?? ratings.level(for: title) {
+                ContentLevelBadge(level: level)
+            }
         }
         .onAppear { ratings.want(title, altTitles: altTitles) }
         .onDisappear { ratings.cancel(title) }
+    }
+}
+
+struct ContentLevelBadge: View {
+    let level: ContentRating
+
+    var body: some View {
+        Text(level.badge)
+            .font(.caption2.bold())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .background(color.opacity(0.9), in: Capsule())
+            .accessibilityLabel("Content: \(level.label). \(level.detail)")
+    }
+
+    private var color: Color {
+        switch level {
+        case .safe: return .green
+        case .suggestive: return .orange
+        case .erotica: return .pink
+        case .pornographic: return .red
+        }
     }
 }

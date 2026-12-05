@@ -406,6 +406,8 @@ struct RatedManga: Identifiable, Hashable {
     var coverURL: URL?
     var score: Double?
     var type: String?
+    /// From MyAnimeList's genres: Hentai = R18, Erotica = Mature, Ecchi = Ecchi, otherwise Safe.
+    var contentRating: ContentRating?
     var id: Int { malID }
 }
 
@@ -439,7 +441,17 @@ enum MyAnimeList {
         if let j = m.title_japanese { titles.append(j) }
         let img = m.images?.jpg?.large_image_url ?? m.images?.jpg?.image_url
         return RatedManga(malID: m.mal_id, title: m.title, englishTitle: m.title_english, allTitles: titles,
-                          coverURL: img.flatMap(URL.init(string:)), score: m.score, type: m.type)
+                          coverURL: img.flatMap(URL.init(string:)), score: m.score, type: m.type,
+                          contentRating: level(m))
+    }
+
+    private static func level(_ m: JKManga) -> ContentRating {
+        let names = (m.genres ?? []) + (m.explicit_genres ?? []) + (m.themes ?? [])
+        let keys = Set(names.map { TagMerger.key($0.name) })
+        if keys.contains("hentai") { return .pornographic }
+        if keys.contains("erotica") { return .erotica }
+        if keys.contains("ecchi") { return .suggestive }
+        return .safe
     }
 
     /// Jikan allows about 3 requests a second; wait and retry once when it says slow down.
@@ -478,5 +490,10 @@ enum MyAnimeList {
         let images: Images?
         let score: Double?
         let type: String?
+        let genres: [Named]?
+        let explicit_genres: [Named]?
+        let themes: [Named]?
     }
+
+    private struct Named: Decodable { let name: String }
 }
