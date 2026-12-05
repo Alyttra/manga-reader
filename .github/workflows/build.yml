@@ -56,7 +56,15 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/MangaReader.app Payload/
           zip -qry MangaReader.ipa Payload
           ls -l MangaReader.ipa
-          unzip -l MangaReader.ipa | grep -q "Payload/MangaReader.app/MangaReader$" || { echo "::error::IPA is missing the app executable"; exit 1; }
+          # Release gate: the IPA must contain a real, non-empty arm64 Mach-O executable.
+          rm -rf ipa-check && mkdir ipa-check && unzip -q MangaReader.ipa -d ipa-check
+          EXE=ipa-check/Payload/MangaReader.app/MangaReader
+          if [ ! -s "$EXE" ] || ! file "$EXE" | grep -q "Mach-O 64-bit executable arm64"; then
+            echo "::error::IPA is missing a valid app executable; refusing to publish."
+            file "$EXE" || true
+            exit 1
+          fi
+          file "$EXE"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -75,12 +83,12 @@ jobs:
           URL="https://github.com/$REPO/releases/download/$TAG/MangaReader.ipa"
           cat > apps.json <<JSON
           {
-            "name": "Manga Reader",
+            "name": "Mio Manga",
             "identifier": "io.github.alyttra.mangareader.source",
             "subtitle": "Personal iPad manga reader",
             "apps": [
               {
-                "name": "Manga Reader",
+                "name": "Mio Manga",
                 "bundleIdentifier": "io.github.alyttra.mangareader",
                 "developerName": "Alyttra",
                 "subtitle": "Read, sort, search and save manga",
@@ -103,5 +111,5 @@ jobs:
           }
           JSON
           gh release create "$TAG" MangaReader.ipa apps.json \
-            --repo "$REPO" --title "Manga Reader $VERSION" \
+            --repo "$REPO" --title "Mio Manga $VERSION" \
             --notes "Automatic build from ${GITHUB_SHA::7}. Install via SideStore." --latest

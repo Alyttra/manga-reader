@@ -92,7 +92,7 @@ final class DiscoverModel {
                 return (src.id, .failure(error))
             }
         }
-        let fetched = Dictionary(responses, uniquingKeysWith: { a, _ in a })
+        let fetched = Dictionary(results, uniquingKeysWith: { a, _ in a })
         var cats: [SourceID: [SourceTag]] = [:]
         var fails: [SourceID: String] = [:]
         for (id, r) in fetched {
