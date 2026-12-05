@@ -89,7 +89,8 @@ struct LibraryView: View {
                         NavigationLink(value: s.id) {
                             SeriesCard(title: s.title, coverURL: s.coverURL, coverSource: s.coverSource,
                                        badge: s.unreadCount, status: s.readStatus, altTitles: s.altTitles,
-                                       contentRating: ContentRating.of(s.links))
+                                       contentRating: ContentRating.of(s.links),
+                                       malID: s.links.lazy.compactMap(\.malID).first)
                         }
                         .buttonStyle(.plain)
                         .contextMenu { cardMenu(s) }

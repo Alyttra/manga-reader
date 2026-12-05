@@ -431,9 +431,19 @@ enum MyAnimeList {
 
     /// Title search, best matches first. A 429 (slow down) is passed on to the caller.
     static func search(_ title: String) async throws -> [RatedManga] {
-        let r = try await HTTP.json(JKList<JKManga>.self, HTTP.url(api + "/manga", [("q", title), ("limit", "8")]))
+        // Most-read first, so the main series beats its spin-offs and side stories.
+        let q: [(String, String)] = [("q", title), ("limit", "15"), ("order_by", "members"), ("sort", "desc")]
+        let r = try await HTTP.json(JKList<JKManga>.self, HTTP.url(api + "/manga", q))
         return r.data.map(rated)
     }
+
+    /// One manga by its MyAnimeList id. A 429 (slow down) is passed on to the caller.
+    static func manga(id: Int) async throws -> RatedManga {
+        let r = try await HTTP.json(JKOne<JKManga>.self, URL(string: "\(api)/manga/\(id)")!)
+        return rated(r.data)
+    }
+
+    private struct JKOne<T: Decodable>: Decodable { let data: T }
 
     private static func rated(_ m: JKManga) -> RatedManga {
         var titles = [m.title] + (m.title_synonyms ?? []) + (m.titles ?? []).map(\.title)

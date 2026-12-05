@@ -17,6 +17,8 @@ struct SourceManga: Codable, Hashable, Identifiable {
     var originalLanguage: String?
     /// "safe", "suggestive", "erotica" or "pornographic" when the site says (MangaDex) or its genres show it.
     var contentRating: String?
+    /// The MyAnimeList id, when the site links to it (MangaDex does).
+    var malID: Int?
 
     var id: String { source + ":" + ref }
 }
