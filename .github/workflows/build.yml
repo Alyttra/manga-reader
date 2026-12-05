@@ -44,7 +44,11 @@ jobs:
             CURRENT_PROJECT_VERSION="$BUILD" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build 2>&1 | tee xcodebuild.log | grep -E "error:|warning: unre|\*\* BUILD" || true
-          test -d build/Build/Products/Release-iphoneos/MangaReader.app || { grep -E "error:" -A3 xcodebuild.log | head -100; exit 1; }
+          if ! grep -q "\*\* BUILD SUCCEEDED \*\*" xcodebuild.log || [ ! -f build/Build/Products/Release-iphoneos/MangaReader.app/MangaReader ]; then
+            grep -E "error:" -A3 xcodebuild.log | head -100
+            echo "::error::Build failed or the app has no executable; nothing will be published."
+            exit 1
+          fi
 
       - name: Package IPA
         run: |
@@ -52,6 +56,7 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/MangaReader.app Payload/
           zip -qry MangaReader.ipa Payload
           ls -l MangaReader.ipa
+          unzip -l MangaReader.ipa | grep -q "Payload/MangaReader.app/MangaReader$" || { echo "::error::IPA is missing the app executable"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:

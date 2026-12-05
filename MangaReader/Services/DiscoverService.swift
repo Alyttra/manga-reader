@@ -92,7 +92,7 @@ final class DiscoverModel {
                 return (src.id, .failure(error))
             }
         }
-        let fetched = Dictionary(results, uniquingKeysWith: { a, _ in a })
+        let fetched = Dictionary(responses, uniquingKeysWith: { a, _ in a })
         var cats: [SourceID: [SourceTag]] = [:]
         var fails: [SourceID: String] = [:]
         for (id, r) in fetched {
@@ -202,12 +202,12 @@ final class DiscoverModel {
             guard let src = SourceRegistry.source(id) as? any TagBrowsable, let p = plans[id] else { return nil }
             return (id, src, p, (pages[id] ?? 0) + 1)
         }
-        let results = await Parallel.map(jobs) { job -> (SourceID, Result<[BrowseHit], Error>) in
+        let responses = await Parallel.map(jobs) { job -> (SourceID, Result<[BrowseHit], Error>) in
             let (id, src, p, page) = job
             do { return (id, .success(try await src.browse(include: p.include, exclude: p.exclude, sort: sort, page: page))) }
             catch { return (id, .failure(error)) }
         }
-        let fetched = Dictionary(results, uniquingKeysWith: { a, _ in a })
+        let fetched = Dictionary(responses, uniquingKeysWith: { a, _ in a })
         guard gen == generation else { return }
         for id in active {
             switch fetched[id] {
