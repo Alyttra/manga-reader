@@ -7,6 +7,9 @@ struct SearchView: View {
     @State private var failures: [SourceID: String] = [:]
     @State private var searching = false
     @State private var searched = 0
+    @State private var answered = 0
+    @State private var total = 0
+    @State private var generation = 0
     @State private var path: [String] = []
     @State private var mode: Mode = .title
     @State private var discover = DiscoverModel()
@@ -41,8 +44,13 @@ struct SearchView: View {
     private var titleSearch: some View {
         ScrollView {
             if searching {
-                ProgressView("Searching \(store.settings.enabledOrder.count) sources…").padding(.top, 40)
-            } else if results.isEmpty {
+                ProgressView(value: Double(answered), total: Double(max(total, 1))) {
+                    Text("\(answered) of \(total) sites answered").font(.caption)
+                }
+                .padding(.horizontal)
+                .padding(.top, 8)
+            }
+            if results.isEmpty && !searching {
                 ContentUnavailableView(
                     searched == 0 ? "Search every source at once" : "Nothing found",
                     systemImage: "magnifyingglass",
@@ -50,7 +58,7 @@ struct SearchView: View {
                 )
                 .padding(.top, 80)
             }
-            if !failures.isEmpty && !searching {
+            if !failures.isEmpty {
                 DisclosureGroup("\(failures.count) source\(failures.count == 1 ? "" : "s") didn't answer") {
                     ForEach(failures.keys.sorted(), id: \.self) { id in
                         HStack(alignment: .top) {
@@ -81,14 +89,33 @@ struct SearchView: View {
         .onSubmit(of: .search) { Task { await run() } }
     }
 
+    /// Starts every site's search at once and shows each site's hits as soon as they arrive.
     private func run() async {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
+        generation += 1
+        let gen = generation
+        let sources = store.settings.enabledOrder
+        results = []
+        failures = [:]
+        answered = 0
+        total = sources.count
         searching = true
-        let (r, f) = await ChapterService.search(q, sources: store.settings.enabledOrder)
-        results = r
-        failures = f
-        searched += 1
-        searching = false
+        for id in sources {
+            Task {
+                let r = await ChapterService.searchOne(id, q)
+                guard gen == generation else { return }
+                switch r {
+                case .success(let list): for m in list { ChapterService.add(m, to: &results) }
+                case .failure(let e): failures[id] = e.localizedDescription
+                }
+                answered += 1
+                if answered >= total {
+                    searching = false
+                    searched += 1
+                }
+            }
+        }
+        if sources.isEmpty { searching = false; searched += 1 }
     }
 }

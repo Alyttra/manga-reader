@@ -79,7 +79,7 @@ enum HTTP {
 
     static let session: URLSession = {
         let c = URLSessionConfiguration.default
-        c.timeoutIntervalForRequest = 30
+        c.timeoutIntervalForRequest = 15
         c.httpCookieAcceptPolicy = .always
         c.httpShouldSetCookies = true
         c.httpMaximumConnectionsPerHost = 6

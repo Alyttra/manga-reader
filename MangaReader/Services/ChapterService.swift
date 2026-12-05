@@ -15,8 +15,8 @@ enum ChapterService {
     /// Searches every enabled source at once and merges hits for the same title into one result.
     static func search(_ query: String, sources: [SourceID]) async -> (results: [SearchResult], failures: [SourceID: String]) {
         let fetched = await Parallel.map(sources) { id -> (SourceID, Result<[SourceManga], Error>)? in
-            guard let src = SourceRegistry.source(id) else { return nil }
-            do { return (id, .success(try await src.search(query))) } catch { return (id, .failure(error)) }
+            guard SourceRegistry.source(id) != nil else { return nil }
+            return (id, await searchOne(id, query))
         }
         var perSource: [SourceID: Result<[SourceManga], Error>] = [:]
         for case let (id, r)? in fetched { perSource[id] = r }
@@ -33,6 +33,19 @@ enum ChapterService {
             }
         }
         return (results, failures)
+    }
+
+    /// How long one site gets to answer a search before it's skipped.
+    static let searchTimeout: Double = 12
+
+    /// Searches one site, giving up after `searchTimeout` seconds.
+    static func searchOne(_ id: SourceID, _ query: String) async -> Result<[SourceManga], Error> {
+        guard let src = SourceRegistry.source(id) else { return .success([]) }
+        do {
+            return .success(try await withTimeout(searchTimeout) { try await src.search(query) })
+        } catch {
+            return .failure(error)
+        }
     }
 
     /// Adds one site's hit to the results, joining the result for the same title from another site if there is one.
@@ -54,7 +67,7 @@ enum ChapterService {
         let missing = sources.filter { s.link(for: $0) == nil }
         let titles = [s.title] + s.altTitles
         let found = await Parallel.map(missing) { id -> SourceManga? in
-            guard let src = SourceRegistry.source(id), let hits = try? await src.search(s.title) else { return nil }
+            guard case .success(let hits) = await searchOne(id, s.title) else { return nil }
             return hits.first { TitleMatcher.matches(titles, [$0.title] + $0.altTitles) }
         }
         return found.compactMap { $0 }
@@ -138,5 +151,43 @@ enum Parallel {
         out.reserveCapacity(tasks.count)
         for t in tasks { out.append(await t.value) }
         return out
+    }
+}
+
+struct TimeoutError: LocalizedError {
+    let seconds: Double
+    var errorDescription: String? { "Didn't answer within \(Int(seconds)) seconds." }
+}
+
+private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func claim() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if done { return false }
+        done = true
+        return true
+    }
+}
+
+/// Runs work but gives up after a deadline, so one slow site can't hold up the rest.
+func withTimeout<T>(_ seconds: Double, _ work: @escaping () async throws -> T) async throws -> T {
+    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
+        let once = Once()
+        let worker = Task.detached {
+            do {
+                let value = try await work()
+                if once.claim() { cont.resume(returning: value) }
+            } catch {
+                if once.claim() { cont.resume(throwing: error) }
+            }
+        }
+        Task.detached {
+            try? await Task.sleep(for: .seconds(seconds))
+            if once.claim() {
+                worker.cancel()
+                cont.resume(throwing: TimeoutError(seconds: seconds))
+            }
+        }
     }
 }

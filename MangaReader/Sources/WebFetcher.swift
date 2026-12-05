@@ -48,7 +48,7 @@ final class WebFetcher {
     private func load(_ url: URL) async throws -> String {
         let web = self.web ?? makeWebView()
         web.load(URLRequest(url: url))
-        let deadline = Date().addingTimeInterval(30)
+        let deadline = Date().addingTimeInterval(20)
         try await Task.sleep(for: .milliseconds(700))
         while Date() < deadline {
             if !web.isLoading {
