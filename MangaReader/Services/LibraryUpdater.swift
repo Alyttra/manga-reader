@@ -3,7 +3,7 @@ import Observation
 import SwiftSoup
 
 /// Checks saved titles for new chapters and fills in missing genres.
-/// All store changes happen on the main actor; network work runs in child tasks that only return values.
+/// All store changes happen on the main actor; network work runs in detached tasks that only return values.
 @Observable @MainActor
 final class LibraryUpdater {
     private(set) var checking = false
@@ -34,23 +34,16 @@ final class LibraryUpdater {
         let enabled = store.settings.enabledOrder
         let jobs = targets.map { s in (s, store.sourceOrder(for: s)) }
 
-        await withTaskGroup(of: (String, [MergedChapter]).self) { group in
-            // At most four titles load at once so sites aren't flooded.
-            var next = 0
-            while next < min(4, jobs.count) {
-                let (s, order) = jobs[next]
-                next += 1
-                group.addTask { await Self.load(s, order: order, enabled: enabled) }
-            }
-            for await (id, merged) in group {
+        // Four titles at a time so sites aren't flooded. Plain tasks, not a task group (task groups crashed on device).
+        var start = 0
+        while start < jobs.count {
+            let chunk = Array(jobs[start..<min(start + 4, jobs.count)])
+            let results = await Parallel.map(chunk) { job in await Self.load(job.0, order: job.1, enabled: enabled) }
+            for (id, merged) in results {
                 if merged.isEmpty { failed += 1 } else { store.ingest(merged, for: id) }
-                done += 1
-                if next < jobs.count {
-                    let (s, order) = jobs[next]
-                    next += 1
-                    group.addTask { await Self.load(s, order: order, enabled: enabled) }
-                }
             }
+            done += chunk.count
+            start += chunk.count
         }
         store.lastUpdateCheck = Date()
         store.scheduleSave()
