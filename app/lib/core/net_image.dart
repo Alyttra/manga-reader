@@ -5,10 +5,9 @@ import 'package:flutter/painting.dart';
 
 import 'image_store.dart';
 
-/// An image loaded through [ImageStore] (disk cache + limited parallel downloads).
+/// An image loaded through [ImageStore] (disk cache, downloads on a background thread).
 ///
-/// Wrap it in [ResizeImage] (see [NetImage.sized]) so big pages are decoded at screen size,
-/// off the main thread, instead of at their full size.
+/// The file is read and decoded by the engine on its own threads, so drawing never waits.
 @immutable
 class NetImage extends ImageProvider<NetImage> {
   const NetImage(this.url, {this.headers});
@@ -16,7 +15,8 @@ class NetImage extends ImageProvider<NetImage> {
   final String url;
   final Map<String, String>? headers;
 
-  /// Decodes at most [width] physical pixels wide, keeping the aspect ratio.
+  /// Decodes at most [width] physical pixels wide (the screen's full sharpness), keeping
+  /// the aspect ratio. Never upscales.
   static ImageProvider sized(String url, {Map<String, String>? headers, required int width}) => ResizeImage(
     NetImage(url, headers: headers),
     width: width,
@@ -32,8 +32,8 @@ class NetImage extends ImageProvider<NetImage> {
   }
 
   Future<ui.Codec> _load(NetImage key, ImageDecoderCallback decode) async {
-    final data = await ImageStore.instance.bytes(key.url, headers: key.headers);
-    final buffer = await ui.ImmutableBuffer.fromUint8List(data);
+    final path = await ImageStore.instance.file(key.url, headers: key.headers);
+    final buffer = await ui.ImmutableBuffer.fromFilePath(path);
     return decode(buffer);
   }
 

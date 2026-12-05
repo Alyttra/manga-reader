@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/image_store.dart';
 import '../../core/net_image.dart';
 import '../../sources/mangadex.dart';
 import '../perf_badge.dart';
@@ -69,12 +68,14 @@ class _ReaderPageState extends State<ReaderPage> {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _scroll.addListener(_onStripScroll);
+    PageShapes.listeners.add(_onShapeChanged);
     _loadStart();
   }
 
   @override
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    PageShapes.listeners.remove(_onShapeChanged);
     _scroll.dispose();
     _pager?.dispose();
     super.dispose();
@@ -153,34 +154,111 @@ class _ReaderPageState extends State<ReaderPage> {
 
   // ---- position tracking and preloading ----
 
+  double get _fallbackAspect => widget.manga.longStrip ? 2.5 : 1.42;
+
   double _itemHeight(_Item it, double width) =>
-      it.isDivider ? 140 : width * PageShapes.of(it.url!, widget.manga.longStrip ? 2.5 : 1.42);
+      it.isDivider ? 140 : width * PageShapes.of(it.url!, _fallbackAspect);
+
+  // Running totals of item heights, so finding the page on screen is a quick binary
+  // search instead of re-adding every page on each scroll tick. Rebuilt only when
+  // pages are added or a page's real shape becomes known.
+  List<double> _afterEnds = const [];
+  List<double> _beforeEnds = const [];
+  int _endsVersion = -1, _endsAfter = -1, _endsBefore = -1;
+  double _endsWidth = -1;
+
+  void _refreshEnds(double width) {
+    if (_endsVersion == PageShapes.version &&
+        _endsAfter == _after.length &&
+        _endsBefore == _before.length &&
+        _endsWidth == width) {
+      return;
+    }
+    List<double> sums(List<_Item> items) {
+      final out = List<double>.filled(items.length, 0);
+      var y = 0.0;
+      for (var i = 0; i < items.length; i++) {
+        y += _itemHeight(items[i], width);
+        out[i] = y;
+      }
+      return out;
+    }
+
+    _afterEnds = sums(_after);
+    _beforeEnds = sums(_before);
+    _endsVersion = PageShapes.version;
+    _endsAfter = _after.length;
+    _endsBefore = _before.length;
+    _endsWidth = width;
+  }
+
+  /// First index whose running total is greater than [y].
+  static int _firstAbove(List<double> ends, double y) {
+    var lo = 0, hi = ends.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (ends[mid] > y) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    return lo;
+  }
+
+  /// Scroll offset of the top of combined item [index].
+  double _offsetOf(int index, double width) {
+    _refreshEnds(width);
+    if (index >= _before.length) {
+      final i = index - _before.length;
+      return i == 0 ? 0 : _afterEnds[i - 1];
+    }
+    return -_beforeEnds[_before.length - 1 - index];
+  }
+
+  /// Keeps the view perfectly still when a page outside it changes height (its real size
+  /// became known after a placeholder was shown). Without this, everything below that page
+  /// would shift, which reads as a jump while scrolling.
+  void _onShapeChanged(String url, double? old, double now) {
+    if (_mode != ReadMode.strip || !_scroll.hasClients || !mounted) return;
+    final width = MediaQuery.sizeOf(context).width;
+    final delta = width * (now - (old ?? _fallbackAspect));
+    if (delta == 0) return;
+    final pixels = _scroll.position.pixels;
+    // _afterEnds/_beforeEnds still hold the positions from before this change.
+    _applyShapeCorrection(url, delta, pixels);
+    // Bring the cached positions up to date with this change.
+    _refreshEnds(width);
+  }
+
+  void _applyShapeCorrection(String url, double delta, double pixels) {
+    final ai = _after.indexWhere((it) => it.url == url);
+    if (ai >= 0) {
+      final top = ai == 0 ? 0.0 : (ai - 1 < _afterEnds.length ? _afterEnds[ai - 1] : double.infinity);
+      if (top < pixels) _scroll.position.correctBy(delta);
+      return;
+    }
+    final bi = _before.indexWhere((it) => it.url == url);
+    if (bi >= 0) {
+      // Earlier chapters grow upward from the start point.
+      final top = bi < _beforeEnds.length ? -_beforeEnds[bi] : double.negativeInfinity;
+      if (top >= pixels) _scroll.position.correctBy(-delta);
+    }
+  }
 
   void _onStripScroll() {
     if (!_scroll.hasClients) return;
     final pos = _scroll.position;
     final width = MediaQuery.sizeOf(context).width;
+    _refreshEnds(width);
     // Offset 0 is the top of the starting chapter; negative offsets are previous chapters.
     final probe = pos.pixels + pos.viewportDimension / 2;
-    var idx = _before.length;
-    if (probe >= 0) {
-      var y = 0.0;
-      for (var i = 0; i < _after.length; i++) {
-        y += _itemHeight(_after[i], width);
-        if (y > probe) {
-          idx = _before.length + i;
-          break;
-        }
-      }
+    int idx;
+    if (probe >= 0 || _before.isEmpty) {
+      idx = _before.length + _firstAbove(_afterEnds, probe).clamp(0, _after.length - 1);
     } else {
-      var y = 0.0;
-      for (var i = 0; i < _before.length; i++) {
-        y -= _itemHeight(_before[i], width);
-        if (y <= probe) {
-          idx = _before.length - 1 - i;
-          break;
-        }
-      }
+      final i = _firstAbove(_beforeEnds, -probe).clamp(0, _before.length - 1);
+      idx = _before.length - 1 - i;
     }
     if (idx != _current) {
       _current = idx;
@@ -200,14 +278,16 @@ class _ReaderPageState extends State<ReaderPage> {
     if (_controls) setState(() {});
   }
 
-  /// Downloads the next 8 pages and decodes the next 3 before you reach them.
+  /// Learns the size of the next 12 pages (download + header only) and decodes the next
+  /// 3 at full sharpness before you reach them. Pages behind you get their sizes too, in
+  /// case you scroll back.
   void _preload() {
     final all = _all;
     final width = decodeWidth(context);
-    for (var k = 1; k <= 8 && _current + k < all.length; k++) {
+    for (var k = 1; k <= 12 && _current + k < all.length; k++) {
       final it = all[_current + k];
       if (it.url == null) continue;
-      ImageStore.instance.prefetch(it.url!, headers: _headers);
+      PageShapes.learn(it.url!, headers: _headers);
       if (k <= 3) {
         precacheImage(
           NetImage.sized(it.url!, headers: _headers, width: width),
@@ -215,6 +295,10 @@ class _ReaderPageState extends State<ReaderPage> {
           onError: (_, _) {},
         );
       }
+    }
+    for (var k = 1; k <= 3 && _current - k >= 0; k++) {
+      final it = all[_current - k];
+      if (it.url != null) PageShapes.learn(it.url!, headers: _headers);
     }
   }
 
@@ -240,18 +324,7 @@ class _ReaderPageState extends State<ReaderPage> {
     if (_mode == ReadMode.strip) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!_scroll.hasClients) return;
-        final width = MediaQuery.sizeOf(context).width;
-        var y = 0.0;
-        if (keep >= _before.length) {
-          for (var i = 0; i < keep - _before.length; i++) {
-            y += _itemHeight(_after[i], width);
-          }
-        } else {
-          for (var i = 0; i < _before.length - keep; i++) {
-            y -= _itemHeight(_before[i], width);
-          }
-        }
-        _scroll.jumpTo(y);
+        _scroll.jumpTo(_offsetOf(keep, MediaQuery.sizeOf(context).width));
       });
     }
   }
@@ -280,7 +353,12 @@ class _ReaderPageState extends State<ReaderPage> {
             if (_controls) _topBar(),
             if (_controls) _bottomBar(),
             if (ReaderSettings.showPerf)
-              const Positioned(right: 8, bottom: 8, child: SafeArea(child: PerfBadge())),
+              Positioned(
+                top: _controls ? 64 : 8,
+                left: 0,
+                right: 0,
+                child: const SafeArea(bottom: false, child: Center(child: PerfBadge())),
+              ),
           ],
         ),
       ),
@@ -379,6 +457,18 @@ class _ReaderPageState extends State<ReaderPage> {
                 TextButton(
                   onPressed: () => setState(() => ReaderSettings.rightToLeft = !ReaderSettings.rightToLeft),
                   child: Text(ReaderSettings.rightToLeft ? 'Right to left' : 'Left to right'),
+                ),
+              if (_mode == ReadMode.strip)
+                IconButton(
+                  tooltip: 'Run speed test',
+                  icon: const Icon(Icons.play_circle_outline),
+                  onPressed: () {
+                    setState(() {
+                      _controls = false;
+                      ReaderSettings.showPerf = true;
+                    });
+                    runSpeedTest(context, _scroll);
+                  },
                 ),
               IconButton(
                 tooltip: 'Smoothness meter',

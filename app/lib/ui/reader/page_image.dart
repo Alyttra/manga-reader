@@ -1,4 +1,8 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
+
+import '../../core/image_store.dart';
 
 import '../../core/net_image.dart';
 
@@ -6,8 +10,46 @@ import '../../core/net_image.dart';
 /// away and back, and nothing above you jumps.
 class PageShapes {
   static final Map<String, double> _aspect = {};
+  static final Set<String> _learning = {};
+
+  /// Bumped whenever a shape changes, so cached page positions know to refresh.
+  static int version = 0;
+
+  /// Called with (url, old shape or null, new shape) whenever a page's shape changes,
+  /// so the reader can keep what you are looking at perfectly still.
+  static final List<void Function(String url, double? old, double now)> listeners = [];
+
+  static double? known(String url) => _aspect[url];
   static double of(String url, double fallback) => _aspect[url] ?? fallback;
-  static void set(String url, double aspect) => _aspect[url] = aspect;
+
+  static void set(String url, double aspect) {
+    final old = _aspect[url];
+    if (old == aspect) return;
+    _aspect[url] = aspect;
+    version++;
+    for (final l in List.of(listeners)) {
+      l(url, old, aspect);
+    }
+  }
+
+  /// Downloads [url] (if needed) and reads only its header to learn its size, without
+  /// decoding the picture. Pages ahead get their real height long before you reach them,
+  /// so nothing resizes on screen.
+  static Future<void> learn(String url, {Map<String, String>? headers}) async {
+    if (_aspect.containsKey(url) || !_learning.add(url)) return;
+    try {
+      final path = await ImageStore.instance.file(url, headers: headers);
+      final buffer = await ui.ImmutableBuffer.fromFilePath(path);
+      final desc = await ui.ImageDescriptor.encoded(buffer);
+      if (desc.width > 0) set(url, desc.height / desc.width);
+      desc.dispose();
+      buffer.dispose();
+    } catch (_) {
+      // The page itself will show the error and a retry button.
+    } finally {
+      _learning.remove(url);
+    }
+  }
 }
 
 /// Decode width in physical pixels for the current screen, rounded so the cached
@@ -45,6 +87,18 @@ class _PageImageState extends State<PageImage> {
   late final ImageStreamListener _listener = ImageStreamListener(_onImage, onError: _onError);
 
   @override
+  void initState() {
+    super.initState();
+    PageShapes.listeners.add(_onShape);
+  }
+
+  // When the page's real size is learned ahead of time, resize the placeholder right away
+  // (the reader adjusts the scroll position in the same frame, so nothing visibly moves).
+  void _onShape(String url, double? old, double now) {
+    if (url == widget.url && _info == null && mounted) setState(() {});
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _resolve();
@@ -66,7 +120,8 @@ class _PageImageState extends State<PageImage> {
 
   void _onImage(ImageInfo info, bool sync) {
     final w = info.image.width, h = info.image.height;
-    if (w > 0) PageShapes.set(widget.url, h / w);
+    // The header-read shape is exact; only fall back to the decoded size if it is unknown.
+    if (w > 0 && PageShapes.known(widget.url) == null) PageShapes.set(widget.url, h / w);
     if (!mounted) {
       info.dispose();
       return;
@@ -93,6 +148,7 @@ class _PageImageState extends State<PageImage> {
 
   @override
   void dispose() {
+    PageShapes.listeners.remove(_onShape);
     _stream?.removeListener(_listener);
     _info?.dispose();
     super.dispose();

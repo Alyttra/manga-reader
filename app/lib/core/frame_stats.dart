@@ -13,6 +13,7 @@ class FrameStats extends ChangeNotifier {
   int dropped = 0;
   double worstMs = 0;
   double _sumMs = 0;
+  DateTime _lastNotify = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// Frame budget in ms for the current display (8.3 ms at 120 Hz, 16.7 ms at 60 Hz).
   double get budgetMs {
@@ -38,7 +39,12 @@ class FrameStats extends ChangeNotifier {
       if (ms > budget) dropped++;
       if (ms > worstMs) worstMs = ms;
     }
-    notifyListeners();
+    // Update the on-screen meter at most twice a second so it costs nothing while scrolling.
+    final now = DateTime.now();
+    if (now.difference(_lastNotify).inMilliseconds >= 500) {
+      _lastNotify = now;
+      notifyListeners();
+    }
   }
 
   void reset() {
@@ -48,4 +54,11 @@ class FrameStats extends ChangeNotifier {
     _sumMs = 0;
     notifyListeners();
   }
+
+  String summary() =>
+      '${refreshHz.round()} Hz screen\n'
+      'Frames drawn: $frames\n'
+      'Dropped: $dropped (${droppedPercent.toStringAsFixed(1)}%)\n'
+      'Average frame: ${averageMs.toStringAsFixed(1)} ms (budget ${budgetMs.toStringAsFixed(1)} ms)\n'
+      'Slowest frame: ${worstMs.toStringAsFixed(0)} ms';
 }

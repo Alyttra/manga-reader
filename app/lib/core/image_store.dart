@@ -1,27 +1,28 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
-import 'dart:typed_data';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import 'net.dart';
 
-/// Downloads images once, keeps them on disk, and hands back their bytes.
+/// Downloads images once and keeps them on disk.
 ///
-/// Network fetches run a few at a time so the page you are about to see is never stuck
-/// behind a long queue; requests for the same URL share one download.
+/// All network and file work runs on a separate background thread (an isolate), so the
+/// thread that draws the screen never touches image bytes: it only gets back a file path,
+/// and the engine reads and decodes the file natively.
 class ImageStore {
   ImageStore._();
   static final ImageStore instance = ImageStore._();
 
-  static const _maxParallel = 5;
-
   Directory? _dir;
-  final _inFlight = <String, Future<Uint8List>>{};
-  final _queue = Queue<Completer<void>>();
-  int _running = 0;
+  final _inFlight = <String, Future<String>>{};
+  Future<SendPort>? _worker;
+  final _pending = <int, Completer<String?>>{};
+  int _nextId = 0;
 
   Future<Directory> _cacheDir() async {
     if (_dir != null) return _dir!;
@@ -33,25 +34,42 @@ class ImageStore {
 
   String _key(String url) => sha1.convert(url.codeUnits).toString();
 
-  /// Bytes for [url], from disk if already downloaded.
-  Future<Uint8List> bytes(String url, {Map<String, String>? headers}) {
+  Future<SendPort> _startWorker() {
+    return _worker ??= () async {
+      final fromWorker = ReceivePort();
+      final ready = Completer<SendPort>();
+      fromWorker.listen((msg) {
+        if (msg is SendPort) {
+          ready.complete(msg);
+        } else if (msg is List) {
+          // [id, errorOrNull]
+          final c = _pending.remove(msg[0] as int);
+          c?.complete(msg[1] as String?);
+        }
+      });
+      await Isolate.spawn(_workerMain, fromWorker.sendPort, debugName: 'image-downloads');
+      return ready.future;
+    }();
+  }
+
+  /// Path of the file for [url] on disk, downloading it first if needed.
+  Future<String> file(String url, {Map<String, String>? headers}) {
     return _inFlight.putIfAbsent(url, () async {
       try {
-        final file = File('${(await _cacheDir()).path}/${_key(url)}');
-        if (await file.exists()) return await file.readAsBytes();
-        await _slot();
-        try {
-          final res = await Net.get(Uri.parse(url), headers: headers);
-          final data = res.bodyBytes;
-          if (data.isEmpty) throw const FileSystemException('empty image');
-          // Write to a temp name first so a half-written file is never read as an image.
-          final tmp = File('${file.path}.part');
-          await tmp.writeAsBytes(data, flush: false);
-          await tmp.rename(file.path);
-          return data;
-        } finally {
-          _release();
-        }
+        final path = '${(await _cacheDir()).path}/${_key(url)}';
+        final worker = await _startWorker();
+        final id = _nextId++;
+        final done = Completer<String?>();
+        _pending[id] = done;
+        worker.send([
+          id,
+          url,
+          path,
+          {'User-Agent': Net.appUA, ...?headers},
+        ]);
+        final error = await done.future;
+        if (error != null) throw HttpException(error, uri: Uri.tryParse(url));
+        return path;
       } finally {
         _inFlight.remove(url);
       }
@@ -60,33 +78,7 @@ class ImageStore {
 
   /// Starts downloading without waiting (used for preloading).
   void prefetch(String url, {Map<String, String>? headers}) {
-    bytes(url, headers: headers).ignore();
-  }
-
-  Future<void> _slot() async {
-    if (_running < _maxParallel) {
-      _running++;
-      return;
-    }
-    final c = Completer<void>();
-    _queue.add(c);
-    await c.future;
-  }
-
-  void _release() {
-    if (_queue.isNotEmpty) {
-      _queue.removeFirst().complete();
-    } else {
-      _running--;
-    }
-  }
-
-  Future<int> diskBytes() async {
-    var total = 0;
-    await for (final f in (await _cacheDir()).list()) {
-      if (f is File) total += await f.length();
-    }
-    return total;
+    file(url, headers: headers).ignore();
   }
 
   Future<void> clear() async {
@@ -94,4 +86,55 @@ class ImageStore {
     await dir.delete(recursive: true);
     await dir.create(recursive: true);
   }
+}
+
+// ---- background worker ----
+
+const _maxParallel = 5;
+
+void _workerMain(SendPort toMain) {
+  final inbox = ReceivePort();
+  toMain.send(inbox.sendPort);
+  final client = http.Client();
+  final queue = Queue<List>();
+  var running = 0;
+
+  Future<void> run(List job) async {
+    final id = job[0] as int;
+    final url = job[1] as String;
+    final path = job[2] as String;
+    final headers = Map<String, String>.from(job[3] as Map);
+    String? error;
+    try {
+      final file = File(path);
+      if (!await file.exists()) {
+        final res = await client.get(Uri.parse(url), headers: headers).timeout(const Duration(seconds: 30));
+        if (res.statusCode >= 400) throw HttpException('${Uri.parse(url).host} answered ${res.statusCode}');
+        if (res.bodyBytes.isEmpty) throw const HttpException('empty image');
+        // Write to a temp name first so a half-written file is never read as an image.
+        final tmp = File('$path.part');
+        await tmp.writeAsBytes(res.bodyBytes);
+        await tmp.rename(path);
+      }
+    } catch (e) {
+      error = '$e';
+    }
+    toMain.send([id, error]);
+  }
+
+  void pump() {
+    while (running < _maxParallel && queue.isNotEmpty) {
+      running++;
+      run(queue.removeFirst()).whenComplete(() {
+        running--;
+        pump();
+      });
+    }
+  }
+
+  inbox.listen((msg) {
+    // Newest requests first: the page you just scrolled to matters more than old preloads.
+    queue.addFirst(msg as List);
+    pump();
+  });
 }

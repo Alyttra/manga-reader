@@ -84,6 +84,11 @@ class _GridPageState extends State<GridPage> {
         title: const Text('Mio Manga · speed test'),
         actions: [
           IconButton(
+            tooltip: 'Run speed test',
+            icon: const Icon(Icons.speed),
+            onPressed: () => runSpeedTest(context, _scroll),
+          ),
+          IconButton(
             tooltip: 'Clear image cache',
             icon: const Icon(Icons.cleaning_services_outlined),
             onPressed: () async {
@@ -168,7 +173,7 @@ class _GridPageState extends State<GridPage> {
               },
             ),
           if (ReaderSettings.showPerf)
-            const Positioned(right: 8, bottom: 8, child: SafeArea(child: PerfBadge())),
+            const Positioned(top: 8, left: 0, right: 0, child: Center(child: PerfBadge())),
         ],
       ),
     );
