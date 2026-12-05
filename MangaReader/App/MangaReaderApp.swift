@@ -2,17 +2,27 @@ import SwiftUI
 
 @main
 struct MangaReaderApp: App {
-    @State private var store = LibraryStore()
+    @State private var store: LibraryStore
+    @State private var updater: LibraryUpdater
     @State private var downloads = DownloadManager()
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        let store = LibraryStore()
+        _store = State(initialValue: store)
+        _updater = State(initialValue: LibraryUpdater(store: store))
+    }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(store)
+                .environment(updater)
                 .environment(downloads)
                 .onChange(of: scenePhase) { _, phase in
-                    if phase != .active {
+                    if phase == .active {
+                        Task { await updater.checkIfStale() }
+                    } else {
                         store.save()
                         ImageLoader.shared.trimDisk()
                     }
@@ -28,6 +38,9 @@ struct RootView: View {
         TabView {
             LibraryView()
                 .tabItem { Label("Library", systemImage: "books.vertical") }
+            UpdatesView()
+                .tabItem { Label("Updates", systemImage: "bell") }
+                .badge(store.unseenUpdateCount)
             SearchView()
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
             DownloadsView()
@@ -100,6 +113,7 @@ struct SeriesCard: View {
     let coverSource: SourceID?
     var badge: Int = 0
     var sources: [SourceID] = []
+    var status: ReadStatus?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -113,12 +127,35 @@ struct SeriesCard: View {
                             .padding(6)
                     }
                 }
+                .overlay(alignment: .bottomLeading) {
+                    if let status { StatusTag(status: status).padding(6) }
+                }
             Text(title).font(.subheadline.weight(.medium)).lineLimit(2)
             if !sources.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) { ForEach(sources, id: \.self) { SourceBadge(source: $0) } }
                 }
             }
+        }
+    }
+}
+
+struct StatusTag: View {
+    let status: ReadStatus
+
+    var body: some View {
+        Label(status.label, systemImage: status.icon)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .background(color, in: Capsule())
+            .foregroundStyle(.white)
+    }
+
+    var color: Color {
+        switch status {
+        case .reading: return .blue
+        case .read: return .green
+        case .dropped: return .gray
         }
     }
 }

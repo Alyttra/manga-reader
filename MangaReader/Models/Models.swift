@@ -145,6 +145,14 @@ struct Series: Codable, Hashable, Identifiable {
     var readingMode: ReadingMode?
     var chapterCount = 0
     var latestChapter: Double?
+    /// Reading, read or dropped. Nil when the user hasn't set one.
+    var readStatus: ReadStatus?
+    /// Genre and tag names as the sources list them. Compare through `genreKeys`.
+    var genres: [String] = []
+    /// When genres were last looked up, so failed lookups aren't retried on every refresh.
+    var genresChecked: Date?
+    /// Every chapter key seen so far. Nil until the first check, which only records a baseline.
+    var knownChapters: Set<String>?
 
     init(from manga: SourceManga) {
         id = manga.id
@@ -183,7 +191,7 @@ struct Series: Codable, Hashable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, title, altTitles, coverURL, coverSource, summary, authors, status, originalLanguage, links,
              preferredSources, chapterOverrides, inLibrary, dateAdded, lastRead, readChapters, lastChapterKey,
-             lastPageIndex, readingMode, chapterCount, latestChapter
+             lastPageIndex, readingMode, chapterCount, latestChapter, readStatus, genres, genresChecked, knownChapters
     }
 
     init(from decoder: Decoder) throws {
@@ -209,7 +217,52 @@ struct Series: Codable, Hashable, Identifiable {
         readingMode = try? c.decodeIfPresent(ReadingMode.self, forKey: .readingMode)
         chapterCount = try c.decodeIfPresent(Int.self, forKey: .chapterCount) ?? 0
         latestChapter = try c.decodeIfPresent(Double.self, forKey: .latestChapter)
+        readStatus = try? c.decodeIfPresent(ReadStatus.self, forKey: .readStatus)
+        genres = (try? c.decodeIfPresent([String].self, forKey: .genres)) ?? []
+        genresChecked = try? c.decodeIfPresent(Date.self, forKey: .genresChecked)
+        knownChapters = try? c.decodeIfPresent(Set<String>.self, forKey: .knownChapters)
     }
+
+    /// Genres folded to the same keys Discover uses, so "Sci-Fi" and "Science Fiction" match.
+    var genreKeys: Set<String> { Set(genres.map(TagMerger.key).filter { !$0.isEmpty }) }
+}
+
+enum ReadStatus: String, Codable, CaseIterable, Identifiable {
+    case reading, read, dropped
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .reading: return "Reading"
+        case .read: return "Read"
+        case .dropped: return "Dropped"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .reading: return "book"
+        case .read: return "checkmark.circle"
+        case .dropped: return "xmark.circle"
+        }
+    }
+}
+
+/// A folder the user made. A title can sit in any number of folders.
+struct LibraryFolder: Codable, Hashable, Identifiable {
+    var id = UUID().uuidString
+    var name: String
+    var seriesIDs: [String] = []
+}
+
+/// A new chapter found for a title marked Reading.
+struct ChapterUpdate: Codable, Hashable, Identifiable {
+    var seriesID: String
+    var chapterKey: String
+    var chapterTitle: String
+    var source: SourceID
+    var released: Date?
+    var found: Date
+    var seen = false
+    var id: String { seriesID + "#" + chapterKey }
 }
 
 /// Chapter shown in the app: the same chapter from every source that has it.
