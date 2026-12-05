@@ -18,9 +18,6 @@ struct DiscoverView: View {
         if store.settings.showPornographic { r.insert(.pornographic) }
         return r
     }
-    @State private var namingPreset = false
-    @State private var presetName = ""
-    @State private var managingPresets = false
 
     var body: some View {
         ScrollView {
@@ -43,23 +40,12 @@ struct DiscoverView: View {
                 } label: {
                     Label(model.sort.label, systemImage: "arrow.up.arrow.down")
                 }
-                presetMenu
                 Button {
                     showTags = true
                 } label: {
                     Label(tagButtonTitle, systemImage: "tag")
                 }
             }
-        }
-        .alert("Save filters as preset", isPresented: $namingPreset) {
-            TextField("Name", text: $presetName)
-            Button("Save") { model.savePreset(named: presetName) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Saves the included and excluded tags, content levels, original languages and sort. Using an existing name replaces it.")
-        }
-        .sheet(isPresented: $managingPresets) {
-            PresetManagerSheet(model: model)
         }
         .sheet(isPresented: $showTags, onDismiss: { Task { await reload() } }) {
             TagPickerSheet(model: model, sources: enabled, allowedRatings: allowedRatings)
@@ -86,34 +72,6 @@ struct DiscoverView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text("None of your enabled sites has a title matching \(notFound?.title ?? "this manga"). Try another source in Settings › Sources, or search for it by name.")
-        }
-    }
-
-    private var presetMenu: some View {
-        Menu {
-            if model.presets.isEmpty {
-                Text("No presets yet")
-            }
-            ForEach(model.presets) { p in
-                Button {
-                    model.apply(p)
-                    Task { await reload() }
-                } label: {
-                    if model.isCurrent(p) { Label(p.name, systemImage: "checkmark") } else { Text(p.name) }
-                }
-            }
-            Divider()
-            Button {
-                presetName = ""
-                namingPreset = true
-            } label: { Label("Save current filters…", systemImage: "square.and.arrow.down") }
-            if !model.presets.isEmpty {
-                Button {
-                    managingPresets = true
-                } label: { Label("Rename or delete…", systemImage: "pencil") }
-            }
-        } label: {
-            Label("Presets", systemImage: "bookmark")
         }
     }
 
@@ -406,6 +364,49 @@ struct TagPickerSheet: View {
     let sources: [SourceID]
     var allowedRatings: Set<ContentRating> = Set(ContentRating.allCases)
     @State private var filter = ""
+    @State private var namingPreset = false
+    @State private var presetName = ""
+    @State private var managingPresets = false
+
+    /// Saved filter sets: tap one to load it.
+    private var presetsRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Presets").font(.headline)
+                Spacer()
+                if !model.presets.isEmpty {
+                    Button("Edit") { managingPresets = true }.font(.subheadline)
+                }
+                Button {
+                    presetName = ""
+                    namingPreset = true
+                } label: {
+                    Label("Save current", systemImage: "plus")
+                }
+                .font(.subheadline)
+            }
+            if model.presets.isEmpty {
+                Text("Save the current tags, content levels, languages and sort to load them again with one tap.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                FlowLayout(spacing: 6) {
+                    ForEach(model.presets) { p in
+                        let on = model.isCurrent(p)
+                        Button {
+                            model.apply(p)
+                        } label: {
+                            Label(p.name, systemImage: on ? "bookmark.fill" : "bookmark")
+                                .font(.subheadline)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(on ? Color.accentColor : Color(.secondarySystemFill), in: Capsule())
+                                .foregroundStyle(on ? .white : .primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
 
     private var grouped: [(String, [MergedTag])] {
         let f = filter.trimmingCharacters(in: .whitespaces)
@@ -424,6 +425,7 @@ struct TagPickerSheet: View {
                     Text("Tap a tag once to require it, again to leave it out, and a third time to clear it. Tags that mean the same thing on different sites are merged.")
                         .font(.footnote).foregroundStyle(.secondary)
                     if filter.isEmpty {
+                        presetsRow
                         ContentLevelPicker(model: model, allowedRatings: allowedRatings)
                     }
                     if model.tags.isEmpty && model.loadingTags {
@@ -466,6 +468,16 @@ struct TagPickerSheet: View {
                 .padding()
             }
             .searchable(text: $filter, prompt: "Find a tag")
+            .alert("Save filters as preset", isPresented: $namingPreset) {
+                TextField("Name", text: $presetName)
+                Button("Save") { model.savePreset(named: presetName) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Saves the included and excluded tags, content levels, original languages and sort. Using an existing name replaces it.")
+            }
+            .sheet(isPresented: $managingPresets) {
+                PresetManagerSheet(model: model)
+            }
             .navigationTitle("Tags")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
