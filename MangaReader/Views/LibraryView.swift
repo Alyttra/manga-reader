@@ -87,7 +87,8 @@ struct LibraryView: View {
                     ForEach(items) { s in
                         NavigationLink(value: s.id) {
                             SeriesCard(title: s.title, coverURL: s.coverURL, coverSource: s.coverSource,
-                                       badge: s.unreadCount, status: s.readStatus, altTitles: s.altTitles)
+                                       badge: s.unreadCount, status: s.readStatus, altTitles: s.altTitles,
+                                       contentRating: ContentRating.of(s.links))
                         }
                         .buttonStyle(.plain)
                         .contextMenu { cardMenu(s) }

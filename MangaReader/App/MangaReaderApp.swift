@@ -118,6 +118,8 @@ struct SeriesCard: View {
     var status: ReadStatus?
     /// Other names for the manga, used to match it on MyAnimeList for the score badge.
     var altTitles: [String] = []
+    /// Content level the sites gave, if known (otherwise MyAnimeList's genres are used).
+    var contentRating: ContentRating?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -135,7 +137,7 @@ struct SeriesCard: View {
                     if let status { StatusTag(status: status).padding(6) }
                 }
                 .overlay(alignment: .topLeading) {
-                    MALScoreBadge(title: title, altTitles: altTitles).padding(6)
+                    MALScoreBadge(title: title, altTitles: altTitles, contentRating: contentRating).padding(6)
                 }
             Text(title).font(.subheadline.weight(.medium)).lineLimit(2)
             if !sources.isEmpty {

@@ -79,7 +79,8 @@ struct SearchView: View {
                     } label: {
                         SeriesCard(title: r.title, coverURL: r.cover?.coverURL, coverSource: r.cover?.source,
                                    sources: r.links.map(\.source),
-                               altTitles: r.links.flatMap { [$0.title] + $0.altTitles })
+                               altTitles: r.links.flatMap { [$0.title] + $0.altTitles },
+                               contentRating: ContentRating.of(r.links))
                     }
                     .buttonStyle(.plain)
                 }

@@ -242,9 +242,10 @@ extension MadaraSource: TagBrowsable {
             if genres.isEmpty, let line = Soup.text(item, ".mg_genres .summary-content") {
                 genres = line.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             }
-            out.append(BrowseHit(manga: SourceManga(source: id, ref: ref, title: title,
-                                                    coverURL: try item.select("img").first().flatMap(Soup.imageURL)),
-                                 tagNames: genres.isEmpty ? nil : genres))
+            var manga = SourceManga(source: id, ref: ref, title: title,
+                                    coverURL: try item.select("img").first().flatMap(Soup.imageURL))
+            if !genres.isEmpty { manga.contentRating = ContentRating.from(tagKeys: Set(genres.map(TagMerger.key))).rawValue }
+            out.append(BrowseHit(manga: manga, tagNames: genres.isEmpty ? nil : genres))
         }
         return out
     }

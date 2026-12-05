@@ -15,6 +15,8 @@ struct SourceManga: Codable, Hashable, Identifiable {
     var authors: [String] = []
     var status: String?
     var originalLanguage: String?
+    /// "safe", "suggestive", "erotica" or "pornographic" when the site says (MangaDex) or its genres show it.
+    var contentRating: String?
 
     var id: String { source + ":" + ref }
 }
