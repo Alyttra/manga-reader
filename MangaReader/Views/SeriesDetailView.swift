@@ -23,6 +23,7 @@ struct SeriesDetailView: View {
     @State private var linkingSource: SourceID?
     @State private var showFullSummary = false
     @State private var autoContinued = false
+    @State private var confirmMarkAll = false
 
     private var series: Series? { store.series[seriesID] }
 
@@ -180,8 +181,40 @@ struct SeriesDetailView: View {
             .pickerStyle(.segmented)
             .frame(maxWidth: 360)
             downloadAllRow(s, chapters)
+            markAllRow(s, chapters)
         }
         .padding(.vertical, 6)
+    }
+
+    @ViewBuilder
+    private func markAllRow(_ s: Series, _ chapters: [MergedChapter]) -> some View {
+        let unread = chapters.filter { !s.readChapters.contains($0.key) }.count
+        if !chapters.isEmpty && unread > 0 {
+            Button { confirmMarkAll = true } label: {
+                Label("Mark all as read (\(unread) unread)", systemImage: "checkmark.circle")
+            }
+            .buttonStyle(.bordered)
+            .confirmationDialog("Mark all \(chapters.count) chapters as read?", isPresented: $confirmMarkAll, titleVisibility: .visible) {
+                Button("Mark all as read") { markRead(through: chapters.count - 1, in: chapters) }
+            } message: {
+                Text("Continue reading will pick up after the last chapter. To stop partway, long-press a chapter and choose Mark read up to here.")
+            }
+        }
+    }
+
+    /// Marks every chapter up to and including `index` as read and moves the resume point past it,
+    /// so Continue reading and Updates pick up from the next chapter.
+    private func markRead(through index: Int, in all: [MergedChapter]) {
+        guard all.indices.contains(index) else { return }
+        let keys = all.prefix(index + 1).map(\.key)
+        let last = all[index].key
+        store.mutate(seriesID) { s in
+            s.readChapters.formUnion(keys)
+            s.lastChapterKey = last
+            s.lastPageIndex = 0
+            s.lastPageCount = 1
+        }
+        if index == all.count - 1 { store.markUpdatesSeen(for: seriesID) }
     }
 
     /// Download every chapter not saved yet, oldest first, one chapter at a time, each from its chosen source.
@@ -255,9 +288,7 @@ struct SeriesDetailView: View {
             Button(read ? "Mark as unread" : "Mark as read") {
                 store.mutate(seriesID) { if read { $0.readChapters.remove(ch.key) } else { $0.readChapters.insert(ch.key) } }
             }
-            Button("Mark this and earlier as read") {
-                store.mutate(seriesID) { s in for c in all.prefix(index + 1) { s.readChapters.insert(c.key) } }
-            }
+            Button("Mark read up to here") { markRead(through: index, in: all) }
             if downloads.isDownloaded(seriesID, ch.key) {
                 Button("Delete download", role: .destructive) { downloads.delete(seriesID, ch.key) }
             } else {
