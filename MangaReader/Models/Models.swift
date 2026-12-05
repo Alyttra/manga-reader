@@ -1,0 +1,308 @@
+import Foundation
+
+/// Identifier of a source, e.g. "mangadex" or "toonily". Plain strings so new sites are cheap to add.
+typealias SourceID = String
+
+/// A manga as one source knows it.
+struct SourceManga: Codable, Hashable, Identifiable {
+    var source: SourceID
+    /// Source-specific reference (an id, slug or path).
+    var ref: String
+    var title: String
+    var altTitles: [String] = []
+    var coverURL: URL?
+    var summary: String?
+    var authors: [String] = []
+    var status: String?
+    var originalLanguage: String?
+
+    var id: String { source + ":" + ref }
+}
+
+/// A chapter as one source knows it.
+struct SourceChapter: Codable, Hashable, Identifiable {
+    var source: SourceID
+    var ref: String
+    var number: Double?
+    var volume: String?
+    var title: String?
+    var group: String?
+    var date: Date?
+
+    var id: String { source + ":" + ref }
+
+    /// Key used to line up the same chapter across sources.
+    var mergeKey: String {
+        if let number { return ChapterKey.format(number) }
+        let t = TitleMatcher.normalize(title ?? "")
+        return t.isEmpty ? "oneshot" : "t:" + t
+    }
+}
+
+enum ChapterKey {
+    static func format(_ n: Double) -> String {
+        if n.rounded() == n, abs(n) < 1e9 { return String(Int(n)) }
+        var s = String(format: "%.3f", n)
+        while s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s.removeLast() }
+        return s
+    }
+
+    /// Pulls a chapter number out of text like "Chapter 12.5", "Ch.012", "Episode 3".
+    static func parse(_ text: String) -> Double? {
+        let patterns = [
+            #"(?i)(?:chapter|chap|ch|episode|ep)\.?\s*([0-9]+(?:\.[0-9]+)?)"#,
+            #"(?i)/c([0-9]+(?:\.[0-9]+)?)/"#,
+            #"(?i)chapter-([0-9]+(?:[-.][0-9]+)?)"#,
+            #"([0-9]+(?:\.[0-9]+)?)"#,
+        ]
+        for p in patterns {
+            guard let re = try? NSRegularExpression(pattern: p) else { continue }
+            let range = NSRange(text.startIndex..., in: text)
+            if let m = re.firstMatch(in: text, range: range), m.numberOfRanges > 1,
+               let r = Range(m.range(at: 1), in: text) {
+                let s = text[r].replacingOccurrences(of: "-", with: ".")
+                if let d = Double(s) { return d }
+            }
+        }
+        return nil
+    }
+}
+
+/// One image of a chapter, plus the headers its host requires.
+struct Page: Hashable {
+    var url: URL
+    var headers: [String: String] = [:]
+}
+
+enum ReadingMode: String, Codable, CaseIterable, Identifiable {
+    case pagedRTL, pagedLTR, vertical
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .pagedRTL: return "Right to left (manga)"
+        case .pagedLTR: return "Left to right"
+        case .vertical: return "Vertical scroll (manhwa)"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .pagedRTL: return "arrow.left.to.line"
+        case .pagedLTR: return "arrow.right.to.line"
+        case .vertical: return "arrow.down.to.line"
+        }
+    }
+}
+
+enum FitMode: String, Codable, CaseIterable, Identifiable {
+    case screen, width, height, original
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .screen: return "Fit screen"
+        case .width: return "Fit width"
+        case .height: return "Fit height"
+        case .original: return "Original size"
+        }
+    }
+}
+
+enum LibrarySort: String, Codable, CaseIterable, Identifiable {
+    case lastRead, dateAdded, title, unread
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .lastRead: return "Recently read"
+        case .dateAdded: return "Recently added"
+        case .title: return "Title"
+        case .unread: return "Most unread"
+        }
+    }
+}
+
+/// A manga in the app: one entry, linked to any number of sources.
+struct Series: Codable, Hashable, Identifiable {
+    var id: String
+    var title: String
+    var altTitles: [String] = []
+    var coverURL: URL?
+    var coverSource: SourceID?
+    var summary: String?
+    var authors: [String] = []
+    var status: String?
+    var originalLanguage: String?
+    var links: [SourceManga] = []
+    /// Per-manga source order, saved automatically when the user swaps a chapter's source.
+    var preferredSources: [SourceID]?
+    /// Per-chapter source pins, keyed by chapter merge key.
+    var chapterOverrides: [String: SourceID] = [:]
+    var inLibrary = false
+    var dateAdded = Date()
+    var lastRead: Date?
+    var readChapters: Set<String> = []
+    var lastChapterKey: String?
+    var lastPageIndex = 0
+    var readingMode: ReadingMode?
+    var chapterCount = 0
+    var latestChapter: Double?
+
+    init(from manga: SourceManga) {
+        id = manga.id
+        title = manga.title
+        altTitles = manga.altTitles
+        coverURL = manga.coverURL
+        coverSource = manga.source
+        summary = manga.summary
+        authors = manga.authors
+        status = manga.status
+        originalLanguage = manga.originalLanguage
+        links = [manga]
+    }
+
+    func link(for source: SourceID) -> SourceManga? { links.first { $0.source == source } }
+
+    mutating func setLink(_ manga: SourceManga) {
+        links.removeAll { $0.source == manga.source }
+        links.append(manga)
+        for t in [manga.title] + manga.altTitles where !altTitles.contains(t) && t != title { altTitles.append(t) }
+        if summary?.isEmpty ?? true { summary = manga.summary }
+        if authors.isEmpty { authors = manga.authors }
+        if coverURL == nil { coverURL = manga.coverURL; coverSource = manga.source }
+        if originalLanguage == nil { originalLanguage = manga.originalLanguage }
+    }
+
+    var unreadCount: Int { max(0, chapterCount - readChapters.count) }
+
+    func effectiveReadingMode(default fallback: ReadingMode) -> ReadingMode {
+        if let readingMode { return readingMode }
+        if let lang = originalLanguage?.lowercased(), lang.hasPrefix("ko") || lang.hasPrefix("zh") { return .vertical }
+        return fallback
+    }
+
+    // Tolerant decoding so new fields never wipe a saved library.
+    enum CodingKeys: String, CodingKey {
+        case id, title, altTitles, coverURL, coverSource, summary, authors, status, originalLanguage, links,
+             preferredSources, chapterOverrides, inLibrary, dateAdded, lastRead, readChapters, lastChapterKey,
+             lastPageIndex, readingMode, chapterCount, latestChapter
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        altTitles = try c.decodeIfPresent([String].self, forKey: .altTitles) ?? []
+        coverURL = try c.decodeIfPresent(URL.self, forKey: .coverURL)
+        coverSource = try c.decodeIfPresent(String.self, forKey: .coverSource)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        authors = try c.decodeIfPresent([String].self, forKey: .authors) ?? []
+        status = try c.decodeIfPresent(String.self, forKey: .status)
+        originalLanguage = try c.decodeIfPresent(String.self, forKey: .originalLanguage)
+        links = try c.decodeIfPresent([SourceManga].self, forKey: .links) ?? []
+        preferredSources = try c.decodeIfPresent([SourceID].self, forKey: .preferredSources)
+        chapterOverrides = try c.decodeIfPresent([String: SourceID].self, forKey: .chapterOverrides) ?? [:]
+        inLibrary = try c.decodeIfPresent(Bool.self, forKey: .inLibrary) ?? false
+        dateAdded = try c.decodeIfPresent(Date.self, forKey: .dateAdded) ?? Date()
+        lastRead = try c.decodeIfPresent(Date.self, forKey: .lastRead)
+        readChapters = try c.decodeIfPresent(Set<String>.self, forKey: .readChapters) ?? []
+        lastChapterKey = try c.decodeIfPresent(String.self, forKey: .lastChapterKey)
+        lastPageIndex = try c.decodeIfPresent(Int.self, forKey: .lastPageIndex) ?? 0
+        readingMode = try? c.decodeIfPresent(ReadingMode.self, forKey: .readingMode)
+        chapterCount = try c.decodeIfPresent(Int.self, forKey: .chapterCount) ?? 0
+        latestChapter = try c.decodeIfPresent(Double.self, forKey: .latestChapter)
+    }
+}
+
+/// Chapter shown in the app: the same chapter from every source that has it.
+struct MergedChapter: Identifiable, Hashable {
+    var key: String
+    var number: Double?
+    /// All versions, best first. The first one is what the reader opens.
+    var options: [SourceChapter]
+    var id: String { key }
+    var chosen: SourceChapter { options[0] }
+
+    var displayTitle: String {
+        var s: String
+        if let number { s = "Chapter " + ChapterKey.format(number) } else { s = chosen.title ?? "Oneshot" }
+        if number != nil, let t = options.lazy.compactMap({ $0.title }).first(where: { !$0.isEmpty }),
+           ChapterKey.parse(t).map(ChapterKey.format) != ChapterKey.format(number!) || !t.lowercased().contains("chapter") {
+            s += ": " + t
+        }
+        return s
+    }
+
+    var sources: [SourceID] {
+        var seen: [SourceID] = []
+        for o in options where !seen.contains(o.source) { seen.append(o.source) }
+        return seen
+    }
+}
+
+struct AppSettings: Codable, Equatable {
+    var sourceOrder: [SourceID] = SourceRegistry.defaultOrder
+    var disabledSources: Set<SourceID> = SourceRegistry.defaultDisabled
+    var language = "en"
+    var showSuggestive = true
+    var showErotica = false
+    var showPornographic = false
+    var dataSaver = false
+    var defaultReadingMode: ReadingMode = .pagedRTL
+    var fitMode: FitMode = .screen
+    var preloadPages = 6
+    var preloadNextChapter = true
+    var downloadAhead = 2
+    var librarySort: LibrarySort = .lastRead
+
+    init() {}
+
+    /// Enabled sources in the user's order. Sources added in app updates are appended.
+    var enabledOrder: [SourceID] {
+        let known = sourceOrder + SourceRegistry.all.map { $0.id }.filter { !sourceOrder.contains($0) }
+        return known.filter { !disabledSources.contains($0) && SourceRegistry.source($0) != nil }
+    }
+
+    var fullOrder: [SourceID] {
+        (sourceOrder + SourceRegistry.all.map { $0.id }.filter { !sourceOrder.contains($0) })
+            .filter { SourceRegistry.source($0) != nil }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case sourceOrder, disabledSources, language, showSuggestive, showErotica, showPornographic, dataSaver,
+             defaultReadingMode, fitMode, preloadPages, preloadNextChapter, downloadAhead, librarySort
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AppSettings()
+        sourceOrder = (try? c.decodeIfPresent([SourceID].self, forKey: .sourceOrder)) ?? d.sourceOrder
+        disabledSources = (try? c.decodeIfPresent(Set<SourceID>.self, forKey: .disabledSources)) ?? d.disabledSources
+        language = (try? c.decodeIfPresent(String.self, forKey: .language)) ?? d.language
+        showSuggestive = (try? c.decodeIfPresent(Bool.self, forKey: .showSuggestive)) ?? d.showSuggestive
+        showErotica = (try? c.decodeIfPresent(Bool.self, forKey: .showErotica)) ?? d.showErotica
+        showPornographic = (try? c.decodeIfPresent(Bool.self, forKey: .showPornographic)) ?? d.showPornographic
+        dataSaver = (try? c.decodeIfPresent(Bool.self, forKey: .dataSaver)) ?? d.dataSaver
+        defaultReadingMode = (try? c.decodeIfPresent(ReadingMode.self, forKey: .defaultReadingMode)) ?? d.defaultReadingMode
+        fitMode = (try? c.decodeIfPresent(FitMode.self, forKey: .fitMode)) ?? d.fitMode
+        preloadPages = (try? c.decodeIfPresent(Int.self, forKey: .preloadPages)) ?? d.preloadPages
+        preloadNextChapter = (try? c.decodeIfPresent(Bool.self, forKey: .preloadNextChapter)) ?? d.preloadNextChapter
+        downloadAhead = (try? c.decodeIfPresent(Int.self, forKey: .downloadAhead)) ?? d.downloadAhead
+        librarySort = (try? c.decodeIfPresent(LibrarySort.self, forKey: .librarySort)) ?? d.librarySort
+    }
+}
+
+enum TitleMatcher {
+    static func normalize(_ s: String) -> String {
+        let folded = s.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
+        var out = String.UnicodeScalarView()
+        for u in folded.unicodeScalars where CharacterSet.alphanumerics.contains(u) { out.append(u) }
+        return String(out)
+    }
+
+    static func keys(_ titles: [String]) -> Set<String> {
+        Set(titles.map(normalize).filter { $0.count >= 2 })
+    }
+
+    static func matches(_ a: [String], _ b: [String]) -> Bool {
+        !keys(a).isDisjoint(with: keys(b))
+    }
+}
