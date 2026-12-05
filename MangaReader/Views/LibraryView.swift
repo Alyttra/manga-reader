@@ -79,22 +79,15 @@ struct LibraryView: View {
         refreshDone = 0
         refreshTotal = targets.count
         let order = store.settings.enabledOrder
-        await withTaskGroup(of: (String, Int, Double?).self) { group in
-            var next = 0
-            while next < min(4, targets.count) {
-                let s = targets[next]
-                group.addTask { await Self.check(s, order: order) }
-                next += 1
+        var start = 0
+        while start < targets.count {
+            let chunk = Array(targets[start..<min(start + 4, targets.count)])
+            let results = await Parallel.map(chunk) { s in await Self.check(s, order: order) }
+            for (id, count, latest) in results where count > 0 {
+                store.mutate(id) { $0.chapterCount = count; $0.latestChapter = latest }
             }
-            for await (id, count, latest) in group {
-                if count > 0 { store.mutate(id) { $0.chapterCount = count; $0.latestChapter = latest } }
-                refreshDone += 1
-                if next < targets.count {
-                    let s = targets[next]
-                    group.addTask { await Self.check(s, order: order) }
-                    next += 1
-                }
-            }
+            refreshDone += chunk.count
+            start += chunk.count
         }
         refreshing = false
     }
