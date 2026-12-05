@@ -75,7 +75,8 @@ struct MangaDexSource: MangaSource {
             authors: Array(NSOrderedSet(array: authors)) as? [String] ?? authors,
             status: a.status?.capitalized,
             originalLanguage: a.originalLanguage,
-            contentRating: a.contentRating
+            contentRating: a.contentRating,
+            malID: a.links?.values["mal"].flatMap { Int($0) }
         )
     }
 }
@@ -114,6 +115,7 @@ private struct MDManga: Decodable {
         let status: String?
         let originalLanguage: String?
         let contentRating: String?
+        let links: Localized?
         let tags: [MDTag]?
     }
     let id: String

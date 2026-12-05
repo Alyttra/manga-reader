@@ -129,7 +129,9 @@ struct SeriesDetailView: View {
                 CoverView(url: s.coverURL, source: s.coverSource).frame(width: 130)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(s.title).font(.title2.bold())
-                    MALScoreBadge(title: s.title, altTitles: s.altTitles, contentRating: ContentRating.of(s.links))
+                    MALScoreBadge(title: s.title, altTitles: s.altTitles, malID: s.links.lazy.compactMap(\.malID).first,
+                                  contentRating: ContentRating.of(s.links))
+                    MALProblemLine(title: s.title)
                     if !s.authors.isEmpty { Text(s.authors.joined(separator: ", ")).foregroundStyle(.secondary) }
                     if let st = s.status { Text(st).font(.caption).foregroundStyle(.secondary) }
                     Spacer(minLength: 8)

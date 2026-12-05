@@ -80,7 +80,8 @@ struct SearchView: View {
                         SeriesCard(title: r.title, coverURL: r.cover?.coverURL, coverSource: r.cover?.source,
                                    sources: r.links.map(\.source),
                                altTitles: r.links.flatMap { [$0.title] + $0.altTitles },
-                               contentRating: ContentRating.of(r.links))
+                               contentRating: ContentRating.of(r.links),
+                               malID: r.links.lazy.compactMap(\.malID).first)
                     }
                     .buttonStyle(.plain)
                 }
