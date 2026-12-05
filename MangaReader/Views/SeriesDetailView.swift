@@ -10,6 +10,7 @@ struct SeriesDetailView: View {
     let seriesID: String
     @Environment(LibraryStore.self) private var store
     @Environment(DownloadManager.self) private var downloads
+    @Environment(LibraryUpdater.self) private var updater
 
     @State private var lists: [SourceID: [SourceChapter]] = [:]
     @State private var failures: [SourceID: String] = [:]
@@ -123,18 +124,34 @@ struct SeriesDetailView: View {
                     if let st = s.status { Text(st).font(.caption).foregroundStyle(.secondary) }
                     Spacer(minLength: 8)
                     Button {
-                        store.mutate(seriesID) {
-                            $0.inLibrary.toggle()
-                            if $0.inLibrary { $0.dateAdded = Date() }
+                        if s.inLibrary {
+                            store.remove(seriesID)
+                        } else {
+                            store.mutate(seriesID) { $0.inLibrary = true; $0.dateAdded = Date() }
+                            Task { await updater.fillGenres(for: seriesID) }
                         }
                     } label: {
                         Label(s.inLibrary ? "In Library" : "Add to Library", systemImage: s.inLibrary ? "checkmark" : "plus")
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(s.inLibrary ? .green : .accentColor)
+                    HStack {
+                        StatusMenu(seriesID: seriesID)
+                        FolderMenu(seriesID: seriesID)
+                    }
                     if let target = continueTarget(s, chapters) {
                         Button { launch = target.launch } label: { Label(target.label, systemImage: "book") }
                             .buttonStyle(.bordered)
+                    }
+                }
+            }
+            if !s.genres.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(s.genres, id: \.self) { g in
+                            Text(g).font(.caption).padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(.quaternary, in: Capsule())
+                        }
                     }
                 }
             }
@@ -252,10 +269,10 @@ struct SeriesDetailView: View {
         lists = result.lists
         failures = result.failures
         let merged = chapters
-        if !merged.isEmpty {
-            store.mutate(seriesID) { $0.chapterCount = merged.count; $0.latestChapter = merged.last?.number }
-        }
+        store.ingest(merged, for: seriesID)
+        store.markUpdatesSeen(for: seriesID)
         loading = false
+        if store.series[seriesID]?.inLibrary == true { await updater.fillGenres(for: seriesID) }
     }
 }
 
