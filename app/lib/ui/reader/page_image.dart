@@ -72,7 +72,16 @@ class PageImage extends StatefulWidget {
     required this.headers,
     required this.fit,
     this.fallbackAspect = 1.42,
+    this.growsUp = false,
+    this.onResize,
   });
+
+  /// True for pages of earlier chapters, which are laid out upward from the start point.
+  final bool growsUp;
+
+  /// Called when this page, while on screen or laid out near it, changes height by
+  /// `delta`, with the page's current top edge (`topY`, screen coordinates).
+  final void Function(double delta, double topY, bool growsUp)? onResize;
 
   final String url;
   final Map<String, String>? headers;
@@ -95,10 +104,20 @@ class _PageImageState extends State<PageImage> {
     PageShapes.listeners.add(_onShape);
   }
 
-  // When the page's real size is learned ahead of time, resize the placeholder right away
-  // (the reader adjusts the scroll position in the same frame, so nothing visibly moves).
+  // When this page's real size becomes known, resize it right away and tell the reader
+  // where it sits, so the reader can keep the view still in the same frame. Only pages
+  // that are actually laid out report: pages far away are placed by the list itself when
+  // they come back, which never moves what you are looking at.
   void _onShape(String url, double? old, double now) {
-    if (url == widget.url && _info == null && mounted) setState(() {});
+    if (url != widget.url || !mounted) return;
+    final box = context.findRenderObject();
+    if (box is RenderBox && box.hasSize && box.attached && widget.fit == BoxFit.fitWidth) {
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      final w = box.size.width;
+      final delta = snappedHeight(w, now, dpr) - box.size.height;
+      if (delta != 0) widget.onResize?.call(delta, box.localToGlobal(Offset.zero).dy, widget.growsUp);
+    }
+    setState(() {});
   }
 
   @override

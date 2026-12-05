@@ -68,14 +68,12 @@ class _ReaderPageState extends State<ReaderPage> {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _scroll.addListener(_onStripScroll);
-    PageShapes.listeners.add(_onShapeChanged);
     _loadStart();
   }
 
   @override
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    PageShapes.listeners.remove(_onShapeChanged);
     _scroll.dispose();
     _pager?.dispose();
     super.dispose();
@@ -217,34 +215,16 @@ class _ReaderPageState extends State<ReaderPage> {
     return -_beforeEnds[_before.length - 1 - index];
   }
 
-  /// Keeps the view perfectly still when a page outside it changes height (its real size
-  /// became known after a placeholder was shown). Without this, everything below that page
-  /// would shift, which reads as a jump while scrolling.
-  void _onShapeChanged(String url, double? old, double now) {
-    if (_mode != ReadMode.strip || !_scroll.hasClients || !mounted) return;
-    final width = MediaQuery.sizeOf(context).width;
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    final delta = snappedHeight(width, now, dpr) - snappedHeight(width, old ?? _fallbackAspect, dpr);
-    if (delta == 0) return;
-    final pixels = _scroll.position.pixels;
-    // _afterEnds/_beforeEnds still hold the positions from before this change.
-    _applyShapeCorrection(url, delta, pixels);
-    // Bring the cached positions up to date with this change.
-    _refreshEnds(width);
-  }
-
-  void _applyShapeCorrection(String url, double delta, double pixels) {
-    final ai = _after.indexWhere((it) => it.url == url);
-    if (ai >= 0) {
-      final top = ai == 0 ? 0.0 : (ai - 1 < _afterEnds.length ? _afterEnds[ai - 1] : double.infinity);
-      if (top < pixels) _scroll.position.correctBy(delta);
-      return;
-    }
-    final bi = _before.indexWhere((it) => it.url == url);
-    if (bi >= 0) {
-      // Earlier chapters grow upward from the start point.
-      final top = bi < _beforeEnds.length ? -_beforeEnds[bi] : double.negativeInfinity;
-      if (top >= pixels) _scroll.position.correctBy(-delta);
+  /// Keeps the view perfectly still when a laid-out page outside it changes height.
+  /// Pages of the current and later chapters grow downward, so a page above the screen
+  /// pushes what you see down; earlier chapters grow upward, so a page below the screen
+  /// top pushes what you see up.
+  void _onPageResize(double delta, double topY, bool growsUp) {
+    if (_mode != ReadMode.strip || !_scroll.hasClients) return;
+    if (!growsUp && topY < 0) {
+      _scroll.position.correctBy(delta);
+    } else if (growsUp && topY >= 0) {
+      _scroll.position.correctBy(-delta);
     }
   }
 
@@ -390,7 +370,7 @@ class _ReaderPageState extends State<ReaderPage> {
       slivers: [
         SliverList(
           delegate: SliverChildBuilderDelegate(
-            (context, i) => _stripItem(_before[i]),
+            (context, i) => _stripItem(_before[i], growsUp: true),
             childCount: _before.length,
           ),
         ),
@@ -406,9 +386,11 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Widget _stripItem(_Item it) {
+  Widget _stripItem(_Item it, {bool growsUp = false}) {
     if (it.isDivider) return _Divider(chapters: widget.chapters, index: it.chapter);
     return PageImage(
+      growsUp: growsUp,
+      onResize: _onPageResize,
       key: ValueKey(it.url),
       url: it.url!,
       headers: _headers,
