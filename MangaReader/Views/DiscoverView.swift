@@ -18,7 +18,6 @@ struct DiscoverView: View {
         if store.settings.showPornographic { r.insert(.pornographic) }
         return r
     }
-    @State private var ratingLocked: ContentRating?
     @State private var namingPreset = false
     @State private var presetName = ""
     @State private var managingPresets = false
@@ -26,7 +25,6 @@ struct DiscoverView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                ratingBar
                 languageBar
                 filterBar
                 notes
@@ -64,7 +62,7 @@ struct DiscoverView: View {
             PresetManagerSheet(model: model)
         }
         .sheet(isPresented: $showTags, onDismiss: { Task { await reload() } }) {
-            TagPickerSheet(model: model, sources: enabled)
+            TagPickerSheet(model: model, sources: enabled, allowedRatings: allowedRatings)
         }
         .onChange(of: model.sort) { _, _ in Task { await reload() } }
         .onChange(of: allowedRatings) { _, _ in Task { await reload() } }
@@ -121,6 +119,7 @@ struct DiscoverView: View {
 
     private var tagButtonTitle: String {
         let n = model.include.count + model.exclude.count
+            + (model.effectiveRatings.count < allowedRatings.count ? 1 : 0)
         return n == 0 ? "Tags" : "Tags (\(n))"
     }
 
@@ -129,37 +128,6 @@ struct DiscoverView: View {
     }
 
     // MARK: Pieces
-
-    /// Safe / Suggestive / Erotica / Pornographic. Ratings turned off in Settings show a lock.
-    private var ratingBar: some View {
-        HStack(spacing: 6) {
-            Text("Content").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            ForEach(ContentRating.allCases) { r in
-                let allowed = allowedRatings.contains(r)
-                let on = allowed && model.effectiveRatings.contains(r)
-                Button {
-                    if allowed { model.toggle(r); Task { await reload() } } else { ratingLocked = r }
-                } label: {
-                    HStack(spacing: 4) {
-                        if !allowed { Image(systemName: "lock.fill").font(.caption2) }
-                        Text(r.label)
-                    }
-                    .font(.subheadline)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(on ? Color.accentColor : Color(.secondarySystemFill), in: Capsule())
-                    .foregroundStyle(on ? .white : (allowed ? .primary : .secondary))
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(r.detail)
-            }
-        }
-        .alert("\(ratingLocked?.label ?? "This rating") is turned off",
-               isPresented: Binding(get: { ratingLocked != nil }, set: { if !$0 { ratingLocked = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Turn it on first in Settings › Language and content. \(ratingLocked?.detail ?? "")")
-        }
-    }
 
     /// Japanese / Korean / Chinese / Other: the surest way to tell manga from manhwa and manhua.
     private var languageBar: some View {
@@ -390,10 +358,53 @@ struct PresetManagerSheet: View {
 
 // MARK: - Tag picker
 
+/// Safe / Ecchi / Mature / R18, shown as the first group in the tags sheet.
+/// Levels turned off in Settings show a lock.
+struct ContentLevelPicker: View {
+    @Bindable var model: DiscoverModel
+    let allowedRatings: Set<ContentRating>
+    @State private var ratingLocked: ContentRating?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Content level").font(.headline)
+            Text("MangaDex's rating is used whenever the title is on MangaDex.")
+                .font(.footnote).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                ForEach(ContentRating.allCases) { r in
+                    let allowed = allowedRatings.contains(r)
+                    let on = allowed && model.effectiveRatings.contains(r)
+                    Button {
+                        if allowed { model.toggle(r) } else { ratingLocked = r }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if !allowed { Image(systemName: "lock.fill").font(.caption2) }
+                            Text(r.label)
+                        }
+                        .font(.subheadline)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(on ? Color.accentColor : Color(.secondarySystemFill), in: Capsule())
+                        .foregroundStyle(on ? .white : (allowed ? .primary : .secondary))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(r.detail)
+                }
+            }
+        }
+        .alert("\(ratingLocked?.label ?? "This rating") is turned off",
+               isPresented: Binding(get: { ratingLocked != nil }, set: { if !$0 { ratingLocked = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Turn it on first in Settings › Language and content. \(ratingLocked?.detail ?? "")")
+        }
+    }
+}
+
 struct TagPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var model: DiscoverModel
     let sources: [SourceID]
+    var allowedRatings: Set<ContentRating> = Set(ContentRating.allCases)
     @State private var filter = ""
 
     private var grouped: [(String, [MergedTag])] {
@@ -412,6 +423,9 @@ struct TagPickerSheet: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("Tap a tag once to require it, again to leave it out, and a third time to clear it. Tags that mean the same thing on different sites are merged.")
                         .font(.footnote).foregroundStyle(.secondary)
+                    if filter.isEmpty {
+                        ContentLevelPicker(model: model, allowedRatings: allowedRatings)
+                    }
                     if model.tags.isEmpty && model.loadingTags {
                         ProgressView("Loading tags from \(sources.count) sites…").frame(maxWidth: .infinity).padding(.top, 40)
                     } else if model.loadingTags {
