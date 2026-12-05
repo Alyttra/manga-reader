@@ -1,0 +1,150 @@
+name: Build Flutter (Android + iPad)
+
+# The Flutter port of Mio Manga. Every push to main publishes a test pre-release with
+# an Android APK and an iPad IPA. Pre-releases never replace the Swift app in the
+# normal SideStore source (that one follows "latest", which skips pre-releases).
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/flutter.yml']
+  pull_request:
+    paths: ['app/**', '.github/workflows/flutter.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: flutter-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.2'
+  VERSION: 0.2.${{ github.run_number }}
+  # Above every Swift build number, so a test build always installs over the Swift app.
+  IOS_BUILD: ${{ github.run_number }}000
+  # SHA-256 of the app's Android signing certificate. Updates only install if this never changes.
+  CERT_SHA256: fcbc6962347128639bae76ffac846f92e898ced4553eb8c96623d569394f7e03
+
+defaults:
+  run:
+    working-directory: app
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::ANDROID_KEYSTORE_B64 secret is not set: this APK is signed with a throwaway key and will not be published."
+            exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/mio.p12"
+          {
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/mio.p12"
+            echo "ANDROID_KEYSTORE_PASSWORD=mio-manga-release"
+            echo "ANDROID_KEY_ALIAS=mio"
+            echo "ANDROID_KEY_PASSWORD=mio-manga-release"
+          } >> "$GITHUB_ENV"
+
+      - name: Build APK
+        run: flutter build apk --release --build-name "$VERSION" --build-number "${{ github.run_number }}"
+
+      - name: Check APK
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          ls -l "$APK"
+          unzip -l "$APK" | grep -q "lib/arm64-v8a/libapp.so" || { echo "::error::APK has no app code for arm64"; exit 1; }
+          SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          CERT=$("$SIGNER" verify --print-certs "$APK" | grep -m1 "SHA-256 digest" | awk '{print $NF}')
+          echo "Signed with $CERT"
+          EXPECTED=$(echo "$CERT_SHA256" | tr -d ' ')
+          if [ "$CERT" = "$EXPECTED" ]; then echo "SIGNED_OK=1" >> "$GITHUB_ENV"; fi
+          cp "$APK" "$GITHUB_WORKSPACE/MioManga.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MioManga-android-${{ env.VERSION }}
+          path: MioManga.apk
+
+      - name: Mark as publishable
+        if: env.SIGNED_OK == '1'
+        run: echo ok > "$GITHUB_WORKSPACE/signed-ok"
+      - uses: actions/upload-artifact@v4
+        if: env.SIGNED_OK == '1'
+        with: { name: signed-ok, path: signed-ok }
+
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - run: flutter pub get
+
+      - name: Build (unsigned)
+        run: flutter build ios --release --no-codesign --build-name "$VERSION" --build-number "$IOS_BUILD"
+
+      - name: Package IPA
+        run: |
+          APP=build/ios/iphoneos/Runner.app
+          rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
+          zip -qry "$GITHUB_WORKSPACE/MioManga.ipa" Payload
+          # Release gate: the IPA must hold a real arm64 app executable and the Flutter engine.
+          rm -rf ipa-check && mkdir ipa-check && unzip -q "$GITHUB_WORKSPACE/MioManga.ipa" -d ipa-check
+          EXE=ipa-check/Payload/Runner.app/Runner
+          if [ ! -s "$EXE" ] || ! file "$EXE" | grep -q "Mach-O 64-bit executable arm64"; then
+            echo "::error::IPA is missing a valid app executable"; file "$EXE" || true; exit 1
+          fi
+          test -d ipa-check/Payload/Runner.app/Frameworks/App.framework || { echo "::error::IPA has no app code"; exit 1; }
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" ipa-check/Payload/Runner.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" ipa-check/Payload/Runner.app/Info.plist
+          ls -l "$GITHUB_WORKSPACE/MioManga.ipa"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MioManga-ios-${{ env.VERSION }}
+          path: MioManga.ipa
+
+  publish:
+    needs: [android, ios]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Publish test pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          ls -l dist
+          FILES="dist/MioManga.ipa"
+          if [ -f dist/signed-ok ]; then FILES="$FILES dist/MioManga.apk"; else
+            echo "::warning::APK not published: add the ANDROID_KEYSTORE_B64 secret first."; fi
+          TAG="flutter-$VERSION"
+          gh release create "$TAG" $FILES --repo "$REPO" --target "$GITHUB_SHA" --prerelease \
+            --title "Mio Manga $VERSION (Flutter test)" \
+            --notes "Flutter test build. iPad: download MioManga.ipa, then SideStore > My Apps > + and pick the file (it replaces the Swift app; your Swift library is only read, never changed). Android: Obtainium tracks these pre-releases."
+          # Keep only the 3 newest Flutter test releases.
+          gh release list --repo "$REPO" --limit 100 --json tagName,isPrerelease \
+            --jq '.[] | select(.isPrerelease and (.tagName|startswith("flutter-"))) | .tagName' \
+            | tail -n +4 | while read -r old; do gh release delete "$old" --repo "$REPO" --cleanup-tag -y; done
