@@ -437,6 +437,32 @@ enum MyAnimeList {
         return r.data.map(rated)
     }
 
+    /// Everything MyAnimeList lists for a person (author or artist), most popular first.
+    static func works(byPerson name: String) async throws -> [RatedManga] {
+        let people = try await HTTP.json(JKList<JKPerson>.self,
+                                         HTTP.url(api + "/people", [("q", name), ("limit", "10"), ("order_by", "favorites"), ("sort", "desc")]))
+        // MyAnimeList writes "Oda, Eiichiro"; compare the words, in any order.
+        func words(_ s: String) -> [String] {
+            s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).sorted()
+        }
+        let want = words(name)
+        guard let person = people.data.first(where: { words($0.name) == want }) else { return [] }
+        let r = try await HTTP.json(JKList<JKWork>.self, URL(string: "\(api)/people/\(person.mal_id)/manga")!)
+        var seen = Set<Int>()
+        return r.data.compactMap { w in
+            guard seen.insert(w.manga.mal_id).inserted else { return nil }
+            let img = w.manga.images?.jpg?.large_image_url ?? w.manga.images?.jpg?.image_url
+            return RatedManga(malID: w.manga.mal_id, title: w.manga.title, englishTitle: nil, allTitles: [w.manga.title],
+                              coverURL: img.flatMap(URL.init(string:)), score: nil, type: nil, contentRating: nil)
+        }
+    }
+
+    private struct JKPerson: Decodable { let mal_id: Int; let name: String }
+    private struct JKWork: Decodable {
+        struct Entry: Decodable { let mal_id: Int; let title: String; let images: JKManga.Images? }
+        let manga: Entry
+    }
+
     /// One manga by its MyAnimeList id. A 429 (slow down) is passed on to the caller.
     static func manga(id: Int) async throws -> RatedManga {
         let r = try await HTTP.json(JKOne<JKManga>.self, URL(string: "\(api)/manga/\(id)")!)
