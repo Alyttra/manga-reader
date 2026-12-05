@@ -221,7 +221,7 @@ extension MadaraSource: TagBrowsable {
         return TagParse.dedupe(tags)
     }
 
-    @SoupActor func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int, ratings: [String]) async throws -> [BrowseHit] {
+    @SoupActor func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int, ratings: [String], languages: [String]) async throws -> [BrowseHit] {
         let order: String
         switch sort {
         case .latest: order = "latest"
@@ -271,7 +271,7 @@ extension ThemesiaSource: TagBrowsable {
         return TagParse.dedupe(tags)
     }
 
-    @SoupActor func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int, ratings: [String]) async throws -> [BrowseHit] {
+    @SoupActor func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int, ratings: [String], languages: [String]) async throws -> [BrowseHit] {
         let order: String
         switch sort {
         case .latest: order = "update"
@@ -313,7 +313,7 @@ extension NatoSource: TagBrowsable {
         return TagParse.dedupe(tags)
     }
 
-    @SoupActor func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int, ratings: [String]) async throws -> [BrowseHit] {
+    @SoupActor func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int, ratings: [String], languages: [String]) async throws -> [BrowseHit] {
         let type: String
         switch sort {
         case .latest: type = "latest"

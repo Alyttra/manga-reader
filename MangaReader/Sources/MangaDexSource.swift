@@ -160,7 +160,7 @@ extension MangaDexSource: TagBrowsable {
         }
     }
 
-    func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int, ratings: [String]) async throws -> [BrowseHit] {
+    func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int, ratings: [String], languages: [String]) async throws -> [BrowseHit] {
         let limit = 32
         var q: [(String, String)] = [
             ("limit", String(limit)), ("offset", String((page - 1) * limit)),
@@ -176,6 +176,7 @@ extension MangaDexSource: TagBrowsable {
         q += include.map { ("includedTags[]", $0.value) }
         q += exclude.map { ("excludedTags[]", $0.value) }
         q += (ratings.isEmpty ? SourceConfig.contentRatings : ratings).map { ("contentRating[]", $0) }
+        q += languages.map { ("originalLanguage[]", $0) }
         guard (page - 1) * limit < 10_000 else { return [] }
         let list = try await HTTP.json(MDList<MDManga>.self, HTTP.url(api + "/manga", q), headers: headers)
         return list.data.map { m in

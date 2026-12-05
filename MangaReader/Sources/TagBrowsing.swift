@@ -102,7 +102,7 @@ protocol TagBrowsable: MangaSource {
     var tagCapabilities: TagCapabilities { get }
     func fetchTags() async throws -> [SourceTag]
     /// `page` starts at 1. `sort` is never `.rating` (that sort comes from MyAnimeList).
-    func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int, ratings: [String]) async throws -> [BrowseHit]
+    func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int, ratings: [String], languages: [String]) async throws -> [BrowseHit]
 }
 
 // MARK: - Merging tags across sites

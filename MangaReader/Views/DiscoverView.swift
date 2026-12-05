@@ -24,8 +24,10 @@ struct DiscoverView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 ratingBar
+                languageBar
                 filterBar
                 notes
+                progressNotes
                 if model.sort == .rating { ratedGrid } else { sourceGrid }
                 footer
             }
@@ -117,6 +119,42 @@ struct DiscoverView: View {
         }
     }
 
+    /// Japanese / Korean / Chinese / Other: the surest way to tell manga from manhwa and manhua.
+    private var languageBar: some View {
+        HStack(spacing: 6) {
+            Text("Original").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            ForEach(OriginalLanguage.allCases) { l in
+                let on = model.languages.contains(l)
+                Button {
+                    model.toggle(l); Task { await reload() }
+                } label: {
+                    Text(l.label)
+                        .font(.subheadline)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(on ? Color.accentColor : Color(.secondarySystemFill), in: Capsule())
+                        .foregroundStyle(on ? .white : .primary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(l.detail)
+            }
+        }
+    }
+
+    /// Live status: titles still being checked against the filters, and slow sites.
+    @ViewBuilder private var progressNotes: some View {
+        if model.sort != .rating {
+            if model.checkingCount > 0 {
+                Label("Checking \(model.checkingCount) titles against your filters…", systemImage: "hourglass")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !model.waitingOn.isEmpty {
+                Label("Waiting on: " + model.waitingOn.map { SourceRegistry.name($0) }.sorted().joined(separator: ", "),
+                      systemImage: "clock")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     @ViewBuilder private var filterBar: some View {
         if model.include.isEmpty && model.exclude.isEmpty {
             Button {
@@ -180,7 +218,8 @@ struct DiscoverView: View {
 
     private var sourceGrid: some View {
         LazyVGrid(columns: columns, spacing: 22) {
-            ForEach(model.results) { r in
+            ForEach(model.visible) { shown in
+                let r = shown.result
                 Button {
                     path.append(store.resolve(r.links).id)
                 } label: {
@@ -188,10 +227,11 @@ struct DiscoverView: View {
                                sources: r.links.map(\.source),
                                altTitles: r.links.flatMap { [$0.title] + $0.altTitles },
                                contentRating: ContentRating.of(r.links),
-                               malID: r.links.lazy.compactMap(\.malID).first)
+                               malID: r.links.lazy.compactMap(\.malID).first,
+                               unidentified: shown.unidentified)
                 }
                 .buttonStyle(.plain)
-                .onAppear { if r.id == model.results.last?.id { Task { await model.loadMore() } } }
+                .onAppear { if r.id == model.visible.last?.id { Task { await model.loadMore() } } }
             }
         }
     }
@@ -231,7 +271,7 @@ struct DiscoverView: View {
         if model.loading {
             HStack { Spacer(); ProgressView("Loading…"); Spacer() }
                 .padding(.vertical, 30)
-        } else if model.loadedOnce && model.results.isEmpty && model.rated.isEmpty {
+        } else if model.loadedOnce && model.visible.isEmpty && model.rated.isEmpty {
             ContentUnavailableView("Nothing matches", systemImage: "tag.slash",
                                    description: Text("Try fewer tags, or turn on more sites in Settings › Sources."))
                 .padding(.top, 40)

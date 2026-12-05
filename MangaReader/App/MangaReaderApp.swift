@@ -120,10 +120,22 @@ struct SeriesCard: View {
     /// Content level the sites gave, if known (otherwise MyAnimeList's genres are used).
     var contentRating: ContentRating?
     var malID: Int?
+    /// Discover couldn't confirm this title passes the filters yet: marked with a "?".
+    var unidentified = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             CoverView(url: coverURL, source: coverSource)
+                .overlay(alignment: .bottomTrailing) {
+                    if unidentified {
+                        Image(systemName: "questionmark")
+                            .font(.caption.bold()).foregroundStyle(.white)
+                            .frame(width: 22, height: 22)
+                            .background(.gray.opacity(0.85), in: Circle())
+                            .padding(6)
+                            .accessibilityLabel("Not confirmed to match your filters")
+                    }
+                }
                 .overlay(alignment: .topTrailing) {
                     if badge > 0 {
                         Text("\(badge)")
