@@ -412,7 +412,9 @@ struct RatedManga: Identifiable, Hashable {
 }
 
 enum MyAnimeList {
-    private static let api = "https://api.jikan.moe/v4"
+    /// Tenrai serves MyAnimeList data in the Jikan v4 format. The public Jikan API (api.jikan.moe)
+    /// shut down on 2026-10-01, which is why scores had stopped appearing.
+    private static let api = "https://api.tenrai.org/v1"
 
     static func genres() async throws -> [SourceTag] {
         let r = try await get(JKList<JKGenre>.self, HTTP.url(api + "/genres/manga"))
