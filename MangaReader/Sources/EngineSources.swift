@@ -36,6 +36,25 @@ private func pagesFromScripts(_ doc: Document) -> [URL] {
     return []
 }
 
+/// Last-resort page finder: chapter images usually share one folder, so pick the folder
+/// that holds the most images on the page (at least 3).
+private func pagesByDirectory(_ doc: Document) -> [URL] {
+    guard let imgs = try? doc.select("img").array() else { return [] }
+    var groups: [String: [URL]] = [:]
+    var order: [String] = []
+    for img in imgs {
+        guard let u = Soup.imageURL(img) else { continue }
+        let ext = u.pathExtension.lowercased()
+        guard ["jpg", "jpeg", "png", "webp", "gif", "avif"].contains(ext) else { continue }
+        let dir = u.deletingLastPathComponent().absoluteString
+        if groups[dir] == nil { order.append(dir) }
+        if !(groups[dir]?.contains(u) ?? false) { groups[dir, default: []].append(u) }
+    }
+    guard let best = order.max(by: { (groups[$0]?.count ?? 0) < (groups[$1]?.count ?? 0) }),
+          let urls = groups[best], urls.count >= 3 else { return [] }
+    return urls
+}
+
 // MARK: - Madara (WordPress "wp-manga" theme): hundreds of sites.
 
 struct MadaraSource: MangaSource {
@@ -101,6 +120,7 @@ struct MadaraSource: MangaSource {
         let doc = try await HTTP.document(url, headers: ["Referer": baseURL + "/"])
         var urls = try doc.select("div.page-break img, .reading-content img, #chapter-video-frame img").array().compactMap(Soup.imageURL)
         if urls.isEmpty { urls = pagesFromScripts(doc) }
+        if urls.isEmpty { urls = pagesByDirectory(doc) }
         if urls.isEmpty { throw SourceError.noPages }
         return urls.map { Page(url: $0, headers: imageHeaders) }
     }
@@ -145,6 +165,7 @@ struct ThemesiaSource: MangaSource {
         let doc = try await HTTP.document(absolute(chapter.ref, base: baseURL), headers: ["Referer": baseURL + "/"])
         var urls = pagesFromScripts(doc)
         if urls.isEmpty { urls = try doc.select("#readerarea img").array().compactMap(Soup.imageURL) }
+        if urls.isEmpty { urls = pagesByDirectory(doc) }
         if urls.isEmpty { throw SourceError.noPages }
         return urls.map { Page(url: $0, headers: imageHeaders) }
     }
@@ -174,6 +195,9 @@ struct NatoSource: MangaSource {
     }
 
     @SoupActor func chapters(for manga: SourceManga) async throws -> [SourceChapter] {
+        // Newer Manganato-family sites load chapters from a JSON API instead of the page.
+        let slug = manga.ref.split(separator: "/").last.map(String.init) ?? manga.ref
+        if let fromAPI = try? await chaptersFromAPI(slug: slug), !fromAPI.isEmpty { return fromAPI }
         let doc = try await HTTP.document(absolute(manga.ref, base: baseURL))
         var rows = try doc.select(".chapter-list .row, ul.row-content-chapter li").array()
         if rows.isEmpty { rows = try doc.select("li:has(a[href*=chapter])").array() }
@@ -191,6 +215,84 @@ struct NatoSource: MangaSource {
         let doc = try await HTTP.document(absolute(chapter.ref, base: baseURL), headers: ["Referer": baseURL + "/"])
         var urls = try doc.select(".container-chapter-reader img").array().compactMap(Soup.imageURL)
         if urls.isEmpty { urls = pagesFromScripts(doc) }
+        if urls.isEmpty { urls = pagesByDirectory(doc) }
+        if urls.isEmpty { throw SourceError.noPages }
+        return urls.map { Page(url: $0, headers: imageHeaders) }
+    }
+
+    /// GET {base}/api/manga/{slug}/chapters. The exact JSON shape isn't documented, so this reads
+    /// any list of objects that carry a chapter slug and name.
+    private func chaptersFromAPI(slug: String) async throws -> [SourceChapter] {
+        let url = HTTP.url("\(baseURL)/api/manga/\(slug)/chapters", [("limit", "-1"), ("offset", "0")])
+        let data = try await HTTP.data(url, headers: ["Referer": "\(baseURL)/manga/\(slug)", "Accept": "application/json",
+                                                       "X-Requested-With": "XMLHttpRequest"])
+        let json = try JSONSerialization.jsonObject(with: data)
+        var rows: [[String: Any]] = []
+        func walk(_ v: Any) {
+            if let arr = v as? [[String: Any]], arr.contains(where: { $0["chapter_slug"] != nil || $0["slug"] != nil }) {
+                rows.append(contentsOf: arr)
+            } else if let dict = v as? [String: Any] {
+                dict.values.forEach(walk)
+            } else if let arr = v as? [Any] {
+                arr.forEach(walk)
+            }
+        }
+        walk(json)
+        return rows.compactMap { r in
+            guard let chSlug = (r["chapter_slug"] ?? r["slug"]) as? String else { return nil }
+            let name = (r["chapter_name"] ?? r["name"] ?? r["title"]) as? String ?? chSlug
+            let num = (r["chapter_num"] as? Double) ?? (r["chapter_num"] as? String).flatMap { Double($0) }
+                ?? ChapterKey.parse(chSlug) ?? ChapterKey.parse(name)
+            let date = ((r["updated_at"] ?? r["created_at"]) as? String).flatMap { Soup.parseDate($0) }
+            return SourceChapter(source: id, ref: "/manga/\(slug)/\(chSlug)", number: num, title: name, date: date)
+        }
+    }
+}
+
+// MARK: - Manga18fx (its own layout: /search?q=, Themesia-like cards)
+
+struct Manga18fxSource: MangaSource {
+    let id: SourceID = "manga18fx"
+    let name = "Manga18fx"
+    let defaultBaseURL = "https://manga18fx.com"
+    let isAdult = true
+
+    @SoupActor func search(_ query: String) async throws -> [SourceManga] {
+        let doc = try await HTTP.document(HTTP.url(baseURL + "/search", [("q", query)]))
+        var out: [SourceManga] = []
+        for item in try doc.select(".bsx-item, .page-item").array() {
+            guard let a = try item.select("h3 a, .tt a, a[href*=/manga/]").first() else { continue }
+            let ref = path(of: try a.attr("abs:href"), base: baseURL)
+            guard ref.contains("/manga/"), !ref.contains("/chapter"), !out.contains(where: { $0.ref == ref }) else { continue }
+            let title = (try? a.attr("title")).flatMap { $0.isEmpty ? nil : $0 } ?? ((try? a.text()) ?? ref)
+            out.append(SourceManga(source: id, ref: ref, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                                   coverURL: try item.select("img").first().flatMap(Soup.imageURL)))
+        }
+        return out
+    }
+
+    @SoupActor func chapters(for manga: SourceManga) async throws -> [SourceChapter] {
+        let doc = try await HTTP.document(absolute(manga.ref, base: baseURL))
+        var seen = Set<String>()
+        var out: [SourceChapter] = []
+        for a in try doc.select("a[href*=\(manga.ref)/chapter]").array() {
+            let href = path(of: try a.attr("abs:href"), base: baseURL)
+            guard seen.insert(href).inserted else { continue }
+            let label = ((try? a.text()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let row = a.parent()
+            let date = Soup.text(row, ".chapter-time") ?? Soup.text(row, "span.chapter-release-date") ?? Soup.text(row, "span")
+            out.append(SourceChapter(source: id, ref: href, number: ChapterKey.parse(href) ?? ChapterKey.parse(label),
+                                     title: label.isEmpty ? nil : label, date: Soup.parseDate(date)))
+        }
+        return out
+    }
+
+    @SoupActor func pages(for chapter: SourceChapter) async throws -> [Page] {
+        let doc = try await HTTP.document(absolute(chapter.ref, base: baseURL), headers: ["Referer": baseURL + "/"])
+        var urls = try doc.select(".read-content img, .page-break img, .reading-content img, #chapter-images img").array()
+            .compactMap(Soup.imageURL)
+        if urls.isEmpty { urls = pagesFromScripts(doc) }
+        if urls.isEmpty { urls = pagesByDirectory(doc) }
         if urls.isEmpty { throw SourceError.noPages }
         return urls.map { Page(url: $0, headers: imageHeaders) }
     }

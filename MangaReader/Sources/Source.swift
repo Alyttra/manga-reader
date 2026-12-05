@@ -203,17 +203,12 @@ enum SourceRegistry {
         MangaFoxSource(),
         NatoSource(id: "natomanga", name: "Natomanga", defaultBaseURL: "https://www.manganami.com"),
         NatoSource(id: "mangakakalot", name: "MangaKakalot", defaultBaseURL: "https://www.kakamanga.com"),
-        NatoSource(id: "nelomanga", name: "Manganato", defaultBaseURL: "https://www.manganato.gg"),
         MadaraSource(id: "mangaread", name: "MangaRead", defaultBaseURL: "https://www.mangaread.org"),
         MadaraSource(id: "toonily", name: "Toonily", defaultBaseURL: "https://toonily.com", mangaPath: "webtoon", isAdult: true),
-        MadaraSource(id: "manhuaus", name: "Manhuaus", defaultBaseURL: "https://manhuaus.com"),
-        MadaraSource(id: "hiperdex", name: "Hiperdex", defaultBaseURL: "https://hiperdex.com", isAdult: true),
-        MadaraSource(id: "manga18fx", name: "Manga18fx", defaultBaseURL: "https://manga18fx.com", isAdult: true),
+        Manga18fxSource(),
         ThemesiaSource(id: "mangagalaxy", name: "Manga Galaxy", defaultBaseURL: "https://mangagalaxy.org"),
-        ThemesiaSource(id: "drakecomic", name: "Drake Comic", defaultBaseURL: "https://drakecomic.org"),
         ThemesiaSource(id: "rizzcomic", name: "Rizz Fables", defaultBaseURL: "https://rizzfables.com", mangaPath: "series"),
         ThemesiaSource(id: "kingofshojo", name: "King of Shojo", defaultBaseURL: "https://kingofshojo.com"),
-        ThemesiaSource(id: "nightscans", name: "Night Scans", defaultBaseURL: "https://nightsup.net", mangaPath: "series"),
     ]
 
     private static let byID: [SourceID: any MangaSource] = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
