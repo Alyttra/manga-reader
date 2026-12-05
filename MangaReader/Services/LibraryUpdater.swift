@@ -181,7 +181,7 @@ enum GenreLookup {
         guard let q = titles.first else { return [] }
         // Jikan allows about three requests a second.
         try await Task.sleep(for: .milliseconds(450))
-        let url = HTTP.url("https://api.jikan.moe/v4/manga", [("q", q), ("limit", "5")])
+        let url = HTTP.url("https://api.tenrai.org/v1/manga", [("q", q), ("limit", "5")])
         let list = try await HTTP.json(JKList.self, url)
         let match = list.data.first { item in
             let names = [item.title].compactMap { $0 } + (item.titles ?? []).map(\.title)

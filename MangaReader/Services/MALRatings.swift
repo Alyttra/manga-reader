@@ -4,7 +4,7 @@ import SwiftUI
 
 /// MyAnimeList scores for title cards, looked up lazily and cached on the device.
 /// Titles with a MyAnimeList id (MangaDex lists one for most series) are fetched by id; others are
-/// found by a title search. Requests stay inside Jikan's limits (3 a second, 60 a minute), newest
+/// found by a title search. Requests stay inside the same conservative limits Jikan used (3 a second, 60 a minute), newest
 /// card first, so the cards on screen fill in before ones you've scrolled past.
 @MainActor @Observable
 final class MALRatings {
@@ -26,8 +26,8 @@ final class MALRatings {
 
     private struct Request { var key: String; var titles: [String]; var malID: Int? }
 
-    // v2 drops v1's cached misses, which came from a search that often missed the main series.
-    private static let defaultsKey = "malRatings.v2"
+    // v3 drops misses cached while the old Jikan API was failing.
+    private static let defaultsKey = "malRatings.v3"
     private static let scoreMaxAge: TimeInterval = 14 * 86400
     private static let missMaxAge: TimeInterval = 86400
 
@@ -139,6 +139,7 @@ final class MALRatings {
 
     private func load() {
         UserDefaults.standard.removeObject(forKey: "malRatings.v1")
+        UserDefaults.standard.removeObject(forKey: "malRatings.v2")
         guard let data = UserDefaults.standard.data(forKey: Self.defaultsKey),
               let stored = try? JSONDecoder().decode([String: Stored].self, from: data) else { return }
         for (k, v) in stored {
