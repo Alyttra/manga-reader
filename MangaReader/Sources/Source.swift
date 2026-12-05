@@ -107,7 +107,13 @@ enum HTTP {
     }
 
     static func document(_ url: URL, method: String = "GET", body: Data? = nil, headers: [String: String] = [:]) async throws -> Document {
-        let html = try await string(url, method: method, body: body, headers: headers)
+        let html: String
+        do {
+            html = try await string(url, method: method, body: body, headers: headers)
+        } catch HTTPError.status(let code, _) where (code == 403 || code == 503 || code == 429) && method == "GET" {
+            // The site wants a real browser: load the page in a hidden web view instead.
+            html = try await WebFetcher.shared.html(url)
+        }
         return try SwiftSoup.parse(html, url.absoluteString)
     }
 
