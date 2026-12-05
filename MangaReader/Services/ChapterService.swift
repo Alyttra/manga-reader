@@ -25,19 +25,7 @@ enum ChapterService {
         for id in sources {
             switch perSource[id] {
             case .success(let list):
-                for m in list {
-                    // Sites sometimes list the same manga twice; duplicate ids crash SwiftUI grids.
-                    if results.contains(where: { r in r.links.contains { $0.id == m.id } }) { continue }
-                    let titles = [m.title] + m.altTitles
-                    if let i = results.firstIndex(where: { r in
-                        !r.links.contains { $0.source == id } &&
-                            TitleMatcher.matches(r.links.flatMap { [$0.title] + $0.altTitles }, titles)
-                    }) {
-                        results[i].links.append(m)
-                    } else {
-                        results.append(SearchResult(links: [m]))
-                    }
-                }
+                for m in list { add(m, to: &results) }
             case .failure(let e):
                 failures[id] = e.localizedDescription
             case nil:
@@ -45,6 +33,20 @@ enum ChapterService {
             }
         }
         return (results, failures)
+    }
+
+    /// Adds one site's hit to the results, joining the result for the same title from another site if there is one.
+    static func add(_ m: SourceManga, to results: inout [SearchResult]) {
+        let titles = [m.title] + m.altTitles
+        if results.contains(where: { r in r.links.contains { $0.source == m.source && $0.ref == m.ref } }) { return }
+        if let i = results.firstIndex(where: { r in
+            !r.links.contains { $0.source == m.source } &&
+                TitleMatcher.matches(r.links.flatMap { [$0.title] + $0.altTitles }, titles)
+        }) {
+            results[i].links.append(m)
+        } else {
+            results.append(SearchResult(links: [m]))
+        }
     }
 
     /// Looks for this manga on enabled sources it isn't linked to yet. Only exact title matches are linked.

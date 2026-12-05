@@ -112,6 +112,7 @@ private struct MDManga: Decodable {
         let description: Localized?
         let status: String?
         let originalLanguage: String?
+        let tags: [MDTag]?
     }
     let id: String
     let attributes: Attributes
@@ -140,4 +141,50 @@ private struct MDAtHome: Decodable {
     }
     let baseUrl: String
     let chapter: Chapter
+}
+
+// MARK: - Tag browsing
+
+extension MangaDexSource: TagBrowsable {
+    var tagCapabilities: TagCapabilities { .init(include: .multiple, exclude: true, resultsListTags: true) }
+
+    func fetchTags() async throws -> [SourceTag] {
+        let list = try await HTTP.json(MDList<MDTag>.self, URL(string: api + "/manga/tag")!, headers: headers)
+        return list.data.compactMap { t in
+            guard let name = t.attributes.name.values["en"] ?? t.attributes.name.values.values.first else { return nil }
+            return SourceTag(source: id, value: t.id, name: name, group: t.attributes.group)
+        }
+    }
+
+    func browse(include: [SourceTag], exclude: [SourceTag], sort: BrowseSort, page: Int) async throws -> [BrowseHit] {
+        let limit = 32
+        var q: [(String, String)] = [
+            ("limit", String(limit)), ("offset", String((page - 1) * limit)),
+            ("includes[]", "cover_art"), ("includes[]", "author"),
+            ("includedTagsMode", "AND"), ("excludedTagsMode", "OR"),
+            ("availableTranslatedLanguage[]", SourceConfig.language), ("hasAvailableChapters", "true"),
+        ]
+        switch sort {
+        case .latest: q.append(("order[latestUploadedChapter]", "desc"))
+        case .newest: q.append(("order[createdAt]", "desc"))
+        case .popular, .rating: q.append(("order[followedCount]", "desc"))
+        }
+        q += include.map { ("includedTags[]", $0.value) }
+        q += exclude.map { ("excludedTags[]", $0.value) }
+        q += SourceConfig.contentRatings.map { ("contentRating[]", $0) }
+        guard (page - 1) * limit < 10_000 else { return [] }
+        let list = try await HTTP.json(MDList<MDManga>.self, HTTP.url(api + "/manga", q), headers: headers)
+        return list.data.map { m in
+            BrowseHit(manga: toManga(m), tagNames: m.attributes.tags?.compactMap { $0.attributes.name.values["en"] })
+        }
+    }
+}
+
+private struct MDTag: Decodable {
+    struct Attributes: Decodable {
+        let name: Localized
+        let group: String?
+    }
+    let id: String
+    let attributes: Attributes
 }
