@@ -175,6 +175,8 @@ struct Series: Codable, Hashable, Identifiable {
     var readChapters: Set<String> = []
     var lastChapterKey: String?
     var lastPageIndex = 0
+    /// Page count of the last chapter read, so Continue knows whether it was finished.
+    var lastPageCount: Int?
     /// Scroll or swipe, once the user picks one for this title. Nil means use `autoLayout`.
     var readingLayout: ReadingLayout?
     /// Vertical-scroll page width for this title, as a share of the screen. Nil means the global default.
@@ -233,7 +235,7 @@ struct Series: Codable, Hashable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, title, altTitles, coverURL, coverSource, summary, authors, status, originalLanguage, links,
              preferredSources, chapterOverrides, inLibrary, dateAdded, lastRead, readChapters, lastChapterKey,
-             lastPageIndex, readingLayout, stripWidth, chapterCount, latestChapter, readStatus, genres, genresChecked, knownChapters
+             lastPageIndex, lastPageCount, readingLayout, stripWidth, chapterCount, latestChapter, readStatus, genres, genresChecked, knownChapters
     }
 
     private enum LegacyKeys: String, CodingKey { case readingMode }
@@ -258,6 +260,7 @@ struct Series: Codable, Hashable, Identifiable {
         readChapters = try c.decodeIfPresent(Set<String>.self, forKey: .readChapters) ?? []
         lastChapterKey = try c.decodeIfPresent(String.self, forKey: .lastChapterKey)
         lastPageIndex = try c.decodeIfPresent(Int.self, forKey: .lastPageIndex) ?? 0
+        lastPageCount = try? c.decodeIfPresent(Int.self, forKey: .lastPageCount)
         if let saved = try? c.decodeIfPresent(ReadingLayout.self, forKey: .readingLayout) {
             readingLayout = saved
         } else if let legacy = try? decoder.container(keyedBy: LegacyKeys.self),

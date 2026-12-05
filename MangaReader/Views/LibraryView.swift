@@ -30,6 +30,7 @@ struct LibraryView: View {
     @Environment(LibraryUpdater.self) private var updater
     @State private var filter = ""
     @AppStorage("libraryShelf") private var shelfKey = "all"
+    @State private var path = NavigationPath()
     @State private var includeGenres: Set<String> = []
     @State private var excludeGenres: Set<String> = []
     @State private var showGenres = false
@@ -72,7 +73,7 @@ struct LibraryView: View {
     var body: some View {
         @Bindable var store = store
         let items = self.items
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 shelfBar
                 if !includeGenres.isEmpty || !excludeGenres.isEmpty { activeGenreBar }
@@ -98,6 +99,7 @@ struct LibraryView: View {
             }
             .navigationTitle(title)
             .navigationDestination(for: String.self) { SeriesDetailView(seriesID: $0) }
+            .navigationDestination(for: ContinueRoute.self) { SeriesDetailView(seriesID: $0.seriesID, autoContinue: true) }
             .searchable(text: $filter, prompt: "Filter by title, author or genre")
             .refreshable { await updater.check() }
             .task { await updater.fillGenres() }
@@ -259,6 +261,9 @@ struct LibraryView: View {
 
     @ViewBuilder
     private func cardMenu(_ s: Series) -> some View {
+        if s.lastChapterKey != nil {
+            Button { path.append(ContinueRoute(seriesID: s.id)) } label: { Label("Continue reading", systemImage: "book.fill") }
+        }
         Menu {
             ForEach(ReadStatus.allCases) { st in
                 Button { store.setStatus(s.readStatus == st ? nil : st, for: s.id) } label: {
@@ -457,4 +462,9 @@ struct GenreFilterSheet: View {
             include.insert(key)
         }
     }
+}
+
+/// Opens a manga and jumps straight into the reader where you left off.
+struct ContinueRoute: Hashable {
+    let seriesID: String
 }
