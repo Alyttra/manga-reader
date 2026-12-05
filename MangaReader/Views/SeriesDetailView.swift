@@ -8,6 +8,8 @@ struct ReaderLaunch: Identifiable {
 
 struct SeriesDetailView: View {
     let seriesID: String
+    /// Opens the reader at the last chapter and page as soon as chapters load (Library's Continue reading).
+    var autoContinue = false
     @Environment(LibraryStore.self) private var store
     @Environment(DownloadManager.self) private var downloads
     @Environment(LibraryUpdater.self) private var updater
@@ -20,6 +22,7 @@ struct SeriesDetailView: View {
     @State private var launch: ReaderLaunch?
     @State private var linkingSource: SourceID?
     @State private var showFullSummary = false
+    @State private var autoContinued = false
 
     private var series: Series? { store.series[seriesID] }
 
@@ -101,7 +104,13 @@ struct SeriesDetailView: View {
         }
         .navigationTitle(s.title)
         .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
+        .task {
+            await load()
+            if autoContinue, !autoContinued, let s = series, let target = continueTarget(s, self.chapters) {
+                autoContinued = true
+                launch = target.launch
+            }
+        }
         .refreshable { await load() }
         .fullScreenCover(item: $launch) { l in
             ReaderView(seriesID: seriesID, chapters: chapters, startIndex: l.index, startPage: l.page)
@@ -141,8 +150,8 @@ struct SeriesDetailView: View {
                         FolderMenu(seriesID: seriesID)
                     }
                     if let target = continueTarget(s, chapters) {
-                        Button { launch = target.launch } label: { Label(target.label, systemImage: "book") }
-                            .buttonStyle(.bordered)
+                        Button { launch = target.launch } label: { Label(target.label, systemImage: "book.fill") }
+                            .buttonStyle(.borderedProminent)
                     }
                 }
             }
@@ -278,13 +287,17 @@ struct SeriesDetailView: View {
         }
     }
 
+    /// Picks up exactly where you stopped: same chapter and page. Only moves on to the next chapter
+    /// when you had reached the last page of the one you were reading.
     private func continueTarget(_ s: Series, _ chapters: [MergedChapter]) -> (label: String, launch: ReaderLaunch)? {
         guard !chapters.isEmpty else { return nil }
         if let key = s.lastChapterKey, let i = chapters.firstIndex(where: { $0.key == key }) {
-            if s.readChapters.contains(key), i + 1 < chapters.count {
-                return ("Continue: \(chapters[i + 1].displayTitle)", ReaderLaunch(index: i + 1, page: 0))
+            let finished = s.lastPageCount.map { s.lastPageIndex >= $0 - 1 } ?? s.readChapters.contains(key)
+            if finished, i + 1 < chapters.count {
+                return ("Continue reading: \(chapters[i + 1].displayTitle)", ReaderLaunch(index: i + 1, page: 0))
             }
-            return ("Continue: \(chapters[i].displayTitle)", ReaderLaunch(index: i, page: s.lastPageIndex))
+            let page = s.lastPageIndex > 0 ? ", page \(s.lastPageIndex + 1)" : ""
+            return ("Continue reading: \(chapters[i].displayTitle)\(page)", ReaderLaunch(index: i, page: s.lastPageIndex))
         }
         let first = chapters.firstIndex { !s.readChapters.contains($0.key) } ?? 0
         return ("Start reading", ReaderLaunch(index: first, page: 0))
