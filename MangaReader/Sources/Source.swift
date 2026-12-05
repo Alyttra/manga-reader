@@ -5,7 +5,10 @@ import SwiftSoup
 protocol MangaSource {
     var id: SourceID { get }
     var name: String { get }
-    var baseURL: String { get }
+    /// The site's built-in address. Users can override it in Settings when a site moves.
+    var defaultBaseURL: String { get }
+    /// True for sources with a fixed API, where changing the address makes no sense.
+    var isAPI: Bool { get }
     /// True for sites that mostly host adult content; they start disabled.
     var isAdult: Bool { get }
     var imageHeaders: [String: String] { get }
@@ -17,6 +20,11 @@ protocol MangaSource {
 
 extension MangaSource {
     var isAdult: Bool { false }
+    var isAPI: Bool { false }
+    var baseURL: String {
+        if let o = SourceConfig.domainOverrides[id], !o.isEmpty { return o }
+        return defaultBaseURL
+    }
     var imageHeaders: [String: String] { ["Referer": baseURL + "/"] }
 }
 
@@ -25,6 +33,7 @@ enum SourceConfig {
     static var language = "en"
     static var contentRatings = ["safe", "suggestive"]
     static var dataSaver = false
+    static var domainOverrides: [SourceID: String] = [:]
 }
 
 enum SourceError: LocalizedError {
@@ -43,11 +52,17 @@ enum SourceError: LocalizedError {
 
 enum HTTPError: LocalizedError {
     case status(Int, String)
+    case hostNotFound(String)
     case badImage
 
     var errorDescription: String? {
         switch self {
-        case .status(let code, let host): return "\(host) answered HTTP \(code)."
+        case .status(let code, let host):
+            if code == 403 || code == 503 {
+                return "\(host) blocked the app (HTTP \(code)). Try Unlock in Settings › Sources."
+            }
+            return "\(host) answered HTTP \(code)."
+        case .hostNotFound(let host): return "\(host) no longer exists. The site probably moved: use Change address in Settings › Sources."
         case .badImage: return "An image could not be read."
         }
     }
@@ -73,7 +88,13 @@ enum HTTP {
         req.setValue(safariUA, forHTTPHeaderField: "User-Agent")
         req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-        let (data, response) = try await session.data(for: req)
+        let result: (Data, URLResponse)
+        do {
+            result = try await session.data(for: req)
+        } catch let e as URLError where e.code == .cannotFindHost || e.code == .dnsLookupFailed {
+            throw HTTPError.hostNotFound(url.host ?? "site")
+        }
+        let (data, response) = result
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw HTTPError.status(http.statusCode, url.host ?? "server")
         }
@@ -162,24 +183,24 @@ enum SourceRegistry {
         MangaDexSource(),
         WeebCentralSource(),
         MangaFoxSource(),
-        NatoSource(id: "natomanga", name: "Natomanga", baseURL: "https://www.natomanga.com"),
-        NatoSource(id: "mangakakalot", name: "MangaKakalot", baseURL: "https://www.mangakakalot.gg"),
-        NatoSource(id: "nelomanga", name: "Nelomanga", baseURL: "https://www.nelomanga.net"),
-        MadaraSource(id: "mangaread", name: "MangaRead", baseURL: "https://www.mangaread.org"),
-        MadaraSource(id: "toonily", name: "Toonily", baseURL: "https://toonily.com", mangaPath: "webtoon", isAdult: true),
-        MadaraSource(id: "manhuaus", name: "Manhuaus", baseURL: "https://manhuaus.com"),
-        MadaraSource(id: "manhuaplus", name: "ManhuaPlus", baseURL: "https://manhuaplus.org"),
-        MadaraSource(id: "kunmanga", name: "KunManga", baseURL: "https://kunmanga.com"),
-        MadaraSource(id: "mangatx", name: "MangaTX", baseURL: "https://mangatx.cc"),
-        MadaraSource(id: "manhwaclan", name: "ManhwaClan", baseURL: "https://manhwaclan.com"),
-        MadaraSource(id: "mangaclash", name: "MangaClash", baseURL: "https://toonclash.com"),
-        MadaraSource(id: "hiperdex", name: "Hiperdex", baseURL: "https://hiperdex.com", isAdult: true),
-        MadaraSource(id: "manga18fx", name: "Manga18fx", baseURL: "https://manga18fx.com", isAdult: true),
-        ThemesiaSource(id: "mangagalaxy", name: "Manga Galaxy", baseURL: "https://mangagalaxy.org"),
-        ThemesiaSource(id: "drakecomic", name: "Drake Comic", baseURL: "https://drakecomic.org"),
-        ThemesiaSource(id: "rizzcomic", name: "Rizz Fables", baseURL: "https://rizzfables.com", mangaPath: "series"),
-        ThemesiaSource(id: "kingofshojo", name: "King of Shojo", baseURL: "https://kingofshojo.com"),
-        ThemesiaSource(id: "nightscans", name: "Night Scans", baseURL: "https://nightsup.net", mangaPath: "series"),
+        NatoSource(id: "natomanga", name: "Natomanga", defaultBaseURL: "https://www.manganami.com"),
+        NatoSource(id: "mangakakalot", name: "MangaKakalot", defaultBaseURL: "https://www.kakamanga.com"),
+        NatoSource(id: "nelomanga", name: "Manganato", defaultBaseURL: "https://www.manganato.gg"),
+        MadaraSource(id: "mangaread", name: "MangaRead", defaultBaseURL: "https://www.mangaread.org"),
+        MadaraSource(id: "toonily", name: "Toonily", defaultBaseURL: "https://toonily.com", mangaPath: "webtoon", isAdult: true),
+        MadaraSource(id: "manhuaus", name: "Manhuaus", defaultBaseURL: "https://manhuaus.com"),
+        MadaraSource(id: "manhuaplus", name: "ManhuaPlus", defaultBaseURL: "https://manhuaplus.org"),
+        MadaraSource(id: "kunmanga", name: "KunManga", defaultBaseURL: "https://kunmanga.com"),
+        MadaraSource(id: "mangatx", name: "MangaTX", defaultBaseURL: "https://mangatx.cc"),
+        MadaraSource(id: "manhwaclan", name: "ManhwaClan", defaultBaseURL: "https://manhwaclan.com"),
+        MadaraSource(id: "mangaclash", name: "MangaClash", defaultBaseURL: "https://mangaclash.com"),
+        MadaraSource(id: "hiperdex", name: "Hiperdex", defaultBaseURL: "https://hiperdex.com", isAdult: true),
+        MadaraSource(id: "manga18fx", name: "Manga18fx", defaultBaseURL: "https://manga18fx.com", isAdult: true),
+        ThemesiaSource(id: "mangagalaxy", name: "Manga Galaxy", defaultBaseURL: "https://mangagalaxy.org"),
+        ThemesiaSource(id: "drakecomic", name: "Drake Comic", defaultBaseURL: "https://drakecomic.org"),
+        ThemesiaSource(id: "rizzcomic", name: "Rizz Fables", defaultBaseURL: "https://rizzfables.com", mangaPath: "series"),
+        ThemesiaSource(id: "kingofshojo", name: "King of Shojo", defaultBaseURL: "https://kingofshojo.com"),
+        ThemesiaSource(id: "nightscans", name: "Night Scans", defaultBaseURL: "https://nightsup.net", mangaPath: "series"),
     ]
 
     private static let byID: [SourceID: any MangaSource] = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })

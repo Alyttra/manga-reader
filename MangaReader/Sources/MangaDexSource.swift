@@ -4,7 +4,8 @@ import Foundation
 struct MangaDexSource: MangaSource {
     let id: SourceID = "mangadex"
     let name = "MangaDex"
-    let baseURL = "https://mangadex.org"
+    let defaultBaseURL = "https://mangadex.org"
+    let isAPI = true
     private let api = "https://api.mangadex.org"
 
     /// MangaDex asks API clients to identify themselves rather than pose as a browser.

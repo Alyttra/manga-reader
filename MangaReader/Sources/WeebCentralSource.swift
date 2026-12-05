@@ -5,7 +5,7 @@ import SwiftSoup
 struct WeebCentralSource: MangaSource {
     let id: SourceID = "weebcentral"
     let name = "WeebCentral"
-    let baseURL = "https://weebcentral.com"
+    let defaultBaseURL = "https://weebcentral.com"
 
     func search(_ query: String) async throws -> [SourceManga] {
         let url = HTTP.url(baseURL + "/search/data", [

@@ -103,6 +103,7 @@ final class LibraryStore {
         if settings.showPornographic { ratings.append("pornographic") }
         SourceConfig.contentRatings = ratings
         SourceConfig.dataSaver = settings.dataSaver
+        SourceConfig.domainOverrides = settings.domainOverrides
     }
 
     func scheduleSave() {

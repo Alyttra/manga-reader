@@ -252,6 +252,7 @@ struct AppSettings: Codable, Equatable {
     var preloadNextChapter = true
     var downloadAhead = 2
     var librarySort: LibrarySort = .lastRead
+    var domainOverrides: [SourceID: String] = [:]
 
     init() {}
 
@@ -268,7 +269,7 @@ struct AppSettings: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case sourceOrder, disabledSources, language, showSuggestive, showErotica, showPornographic, dataSaver,
-             defaultReadingMode, fitMode, preloadPages, preloadNextChapter, downloadAhead, librarySort
+             defaultReadingMode, fitMode, preloadPages, preloadNextChapter, downloadAhead, librarySort, domainOverrides
     }
 
     init(from decoder: Decoder) throws {
@@ -287,6 +288,7 @@ struct AppSettings: Codable, Equatable {
         preloadNextChapter = (try? c.decodeIfPresent(Bool.self, forKey: .preloadNextChapter)) ?? d.preloadNextChapter
         downloadAhead = (try? c.decodeIfPresent(Int.self, forKey: .downloadAhead)) ?? d.downloadAhead
         librarySort = (try? c.decodeIfPresent(LibrarySort.self, forKey: .librarySort)) ?? d.librarySort
+        domainOverrides = (try? c.decodeIfPresent([SourceID: String].self, forKey: .domainOverrides)) ?? [:]
     }
 }
 

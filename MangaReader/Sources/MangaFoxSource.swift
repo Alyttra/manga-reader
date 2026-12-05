@@ -5,7 +5,7 @@ import SwiftSoup
 struct MangaFoxSource: MangaSource {
     let id: SourceID = "mangafox"
     let name = "MangaFox"
-    let baseURL = "https://fanfox.net"
+    let defaultBaseURL = "https://fanfox.net"
     private let mobile = "https://m.fanfox.net"
     private let cookie = ["Cookie": "isAdult=1"]
 

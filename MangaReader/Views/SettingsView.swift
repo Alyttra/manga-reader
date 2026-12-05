@@ -75,45 +75,75 @@ struct SourcesSettingsView: View {
     @State private var health: [SourceID: Health] = [:]
     @State private var checking = false
     @State private var checked = 0
+    @State private var browsing: BrowseTarget?
+    @State private var editingAddress: SourceID?
+    @State private var addressText = ""
 
     enum Health { case ok(Int), failed(String) }
+
+    struct BrowseTarget: Identifiable {
+        let source: SourceID
+        let url: URL
+        var id: String { source }
+    }
 
     var body: some View {
         List {
             Section {
-                    ForEach(store.settings.fullOrder, id: \.self) { id in
-                        sourceRow(id)
-                    }
-                    .onMove { from, to in
-                        var order = store.settings.fullOrder
-                        order.move(fromOffsets: from, toOffset: to)
-                        store.settings.sourceOrder = order
-                    }
-                    Button {
-                        Task { await checkSources() }
-                    } label: {
-                        if checking {
-                            ProgressView(value: Double(checked), total: Double(max(store.settings.enabledOrder.count, 1))) {
-                                Text("Testing sources: \(checked) of \(store.settings.enabledOrder.count)")
-                            }
-                        } else {
-                            Label("Test all enabled sources", systemImage: "stethoscope")
+                Button {
+                    Task { await checkSources() }
+                } label: {
+                    if checking {
+                        ProgressView(value: Double(checked), total: Double(max(store.settings.enabledOrder.count, 1))) {
+                            Text("Testing sources: \(checked) of \(store.settings.enabledOrder.count)")
                         }
+                    } else {
+                        Label("Test all enabled sources", systemImage: "stethoscope")
                     }
-                    .disabled(checking)
-                } header: {
-                    Text("Sources (drag to set priority)")
-                } footer: {
-                    Text("Higher sources win when several have the same chapter. MangaDex uses its official API; the other sites are read from their web pages and can break when a site changes its layout.")
                 }
+                .disabled(checking)
+            } footer: {
+                Text("HTTP 403 means the site wants a browser check: tap ··· then Unlock. \"Not found\" means the site moved: tap ··· then Change address.")
+            }
 
+            Section {
+                ForEach(store.settings.fullOrder, id: \.self) { id in
+                    sourceRow(id)
+                }
+                .onMove { from, to in
+                    var order = store.settings.fullOrder
+                    order.move(fromOffsets: from, toOffset: to)
+                    store.settings.sourceOrder = order
+                }
+            } header: {
+                Text("Sources (drag to set priority)")
+            } footer: {
+                Text("Higher sources win when several have the same chapter. MangaDex uses its official API; the other sites are read from their web pages and can break when a site changes.")
+            }
         }
         .environment(\.editMode, .constant(.active))
         .navigationTitle("Sources")
+        .sheet(item: $browsing) { t in
+            SiteBrowserView(source: t.source, url: t.url)
+        }
+        .alert("Site address", isPresented: Binding(get: { editingAddress != nil }, set: { if !$0 { editingAddress = nil } })) {
+            TextField("https://example.com", text: $addressText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            Button("Save") {
+                if let id = editingAddress { saveAddress(id, addressText) }
+                editingAddress = nil
+            }
+            Button("Cancel", role: .cancel) { editingAddress = nil }
+        } message: {
+            Text("Enter the site's current address. Leave empty to use the built-in one.")
+        }
     }
 
     private func sourceRow(_ id: SourceID) -> some View {
         let enabled = !store.settings.disabledSources.contains(id)
+        let src = SourceRegistry.source(id)
         return HStack {
             Toggle(isOn: Binding(
                 get: { enabled },
@@ -124,36 +154,70 @@ struct SourcesSettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(SourceRegistry.name(id))
-                        if SourceRegistry.source(id)?.isAdult == true {
+                        if src?.isAdult == true {
                             Text("18+").font(.caption2.bold()).foregroundStyle(.red)
                         }
                     }
-                    if let host = SourceRegistry.source(id).flatMap({ URL(string: $0.baseURL)?.host }) {
-                        Text(host).font(.caption).foregroundStyle(.secondary)
+                    if let host = src.flatMap({ URL(string: $0.baseURL)?.host }) {
+                        Text(host + (store.settings.domainOverrides[id] != nil ? " (custom)" : ""))
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     switch health[id] {
                     case .ok(let n): Text("Working (\(n) results)").font(.caption).foregroundStyle(.green)
-                    case .failed(let e): Text(e).font(.caption).foregroundStyle(.red).lineLimit(2)
+                    case .failed(let e): Text(e).font(.caption).foregroundStyle(.red).lineLimit(3)
                     case nil: EmptyView()
                     }
                 }
             }
+            if let src, !src.isAPI {
+                Menu {
+                    Button {
+                        if let u = URL(string: src.baseURL) { browsing = BrowseTarget(source: id, url: u) }
+                    } label: { Label("Unlock (open site)", systemImage: "lock.open") }
+                    Button {
+                        addressText = src.baseURL
+                        editingAddress = id
+                    } label: { Label("Change address", systemImage: "link") }
+                    if store.settings.domainOverrides[id] != nil {
+                        Button("Use built-in address") { store.settings.domainOverrides[id] = nil }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle").font(.title3)
+                }
+                .buttonStyle(.borderless)
+            }
         }
     }
 
+    private func saveAddress(_ id: SourceID, _ text: String) {
+        var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while t.hasSuffix("/") { t.removeLast() }
+        if !t.isEmpty && !t.hasPrefix("http") { t = "https://" + t }
+        if t.isEmpty || t == SourceRegistry.source(id)?.defaultBaseURL {
+            store.settings.domainOverrides[id] = nil
+        } else {
+            store.settings.domainOverrides[id] = t
+        }
+        health[id] = nil
+    }
+
     /// Runs a test search on each enabled source so broken sites are easy to spot and switch off.
+    /// Small group sites may not carry popular titles, so a broad second query is tried before failing.
     private func checkSources() async {
         checking = true
         checked = 0
         health = [:]
+        store.settingsDidChange()
         let ids = store.settings.enabledOrder
         await withTaskGroup(of: (SourceID, Health).self) { group in
             for id in ids {
                 guard let src = SourceRegistry.source(id) else { continue }
                 group.addTask {
                     do {
-                        let r = try await src.search("one piece")
-                        return (id, r.isEmpty ? .failed("Answered, but found nothing") : .ok(r.count))
+                        var r = try await src.search("one piece")
+                        if r.isEmpty { r = try await src.search("the") }
+                        if r.isEmpty { r = try await src.search("a") }
+                        return (id, r.isEmpty ? .failed("Site answered, but no titles could be read. Its layout may have changed.") : .ok(r.count))
                     } catch {
                         return (id, .failed(error.localizedDescription))
                     }

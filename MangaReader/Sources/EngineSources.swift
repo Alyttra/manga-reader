@@ -41,7 +41,7 @@ private func pagesFromScripts(_ doc: Document) -> [URL] {
 struct MadaraSource: MangaSource {
     let id: SourceID
     let name: String
-    let baseURL: String
+    let defaultBaseURL: String
     var mangaPath = "manga"
     var isAdult = false
 
@@ -111,7 +111,7 @@ struct MadaraSource: MangaSource {
 struct ThemesiaSource: MangaSource {
     let id: SourceID
     let name: String
-    let baseURL: String
+    let defaultBaseURL: String
     var mangaPath = "manga"
     var isAdult = false
 
@@ -155,7 +155,7 @@ struct ThemesiaSource: MangaSource {
 struct NatoSource: MangaSource {
     let id: SourceID
     let name: String
-    let baseURL: String
+    let defaultBaseURL: String
 
     func search(_ query: String) async throws -> [SourceManga] {
         let q = query.lowercased().replacingOccurrences(of: #"[^a-z0-9]+"#, with: "_", options: .regularExpression)
