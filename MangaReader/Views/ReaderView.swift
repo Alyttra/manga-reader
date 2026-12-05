@@ -41,6 +41,9 @@ struct ReaderView: View {
     private var layout: ReadingLayout { series?.layout ?? .paged }
     private var mode: ReadingMode { ReadingMode(layout: layout, direction: store.settings.pageDirection) }
     private var fit: FitMode { store.settings.fitMode }
+    private var stripWidth: Double {
+        min(max(series?.stripWidth ?? store.settings.stripWidth, Series.stripWidthRange.lowerBound), Series.stripWidthRange.upperBound)
+    }
     private var hasNext: Bool { index + 1 < chapters.count }
 
     var body: some View {
@@ -111,7 +114,7 @@ struct ReaderView: View {
             LazyVStack(spacing: 0) {
                 ForEach(0..<pages.count, id: \.self) { i in
                     StripPage(page: pages[i])
-                        .frame(maxWidth: fit == .width ? .infinity : 820)
+                        .containerRelativeFrame(.horizontal) { w, _ in w * stripWidth }
                         .id(i)
                 }
                 chapterEnd
@@ -217,6 +220,19 @@ struct ReaderView: View {
             Spacer()
 
             VStack(spacing: 8) {
+                if layout == .vertical {
+                    HStack(spacing: 12) {
+                        Image(systemName: "minus.magnifyingglass")
+                        Slider(value: Binding(
+                            get: { stripWidth },
+                            set: { w in store.mutate(seriesID) { $0.stripWidth = (w * 20).rounded() / 20 } }
+                        ), in: Series.stripWidthRange)
+                        Image(systemName: "plus.magnifyingglass")
+                        Text("\(Int((stripWidth * 100).rounded()))%").monospacedDigit().frame(width: 48, alignment: .trailing)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Page width for this title")
+                }
                 if pages.count > 1 {
                     Slider(value: Binding(
                         get: { Double(min(current, pages.count - 1)) },

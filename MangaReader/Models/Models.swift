@@ -175,6 +175,8 @@ struct Series: Codable, Hashable, Identifiable {
     var lastPageIndex = 0
     /// Scroll or swipe, once the user picks one for this title. Nil means use `autoLayout`.
     var readingLayout: ReadingLayout?
+    /// Vertical-scroll page width for this title, as a share of the screen. Nil means the global default.
+    var stripWidth: Double?
     var chapterCount = 0
     var latestChapter: Double?
     /// Reading, read or dropped. Nil when the user hasn't set one.
@@ -223,11 +225,13 @@ struct Series: Codable, Hashable, Identifiable {
 
     var layout: ReadingLayout { readingLayout ?? autoLayout }
 
+    static let stripWidthRange = 0.4...1.0
+
     // Tolerant decoding so new fields never wipe a saved library.
     enum CodingKeys: String, CodingKey {
         case id, title, altTitles, coverURL, coverSource, summary, authors, status, originalLanguage, links,
              preferredSources, chapterOverrides, inLibrary, dateAdded, lastRead, readChapters, lastChapterKey,
-             lastPageIndex, readingLayout, chapterCount, latestChapter, readStatus, genres, genresChecked, knownChapters
+             lastPageIndex, readingLayout, stripWidth, chapterCount, latestChapter, readStatus, genres, genresChecked, knownChapters
     }
 
     private enum LegacyKeys: String, CodingKey { case readingMode }
@@ -259,6 +263,7 @@ struct Series: Codable, Hashable, Identifiable {
             // Builds before per-title layouts stored the direction too; only the layout is kept.
             readingLayout = old == .vertical ? .vertical : .paged
         }
+        stripWidth = try? c.decodeIfPresent(Double.self, forKey: .stripWidth)
         chapterCount = try c.decodeIfPresent(Int.self, forKey: .chapterCount) ?? 0
         latestChapter = try c.decodeIfPresent(Double.self, forKey: .latestChapter)
         readStatus = try? c.decodeIfPresent(ReadStatus.self, forKey: .readStatus)
@@ -347,6 +352,8 @@ struct AppSettings: Codable, Equatable {
     var pageDirection: PageDirection = .rtl
     /// Keeps the whole app in portrait, whatever the device's own rotation lock says.
     var portraitLock = false
+    /// Default vertical-scroll page width, as a share of the screen (titles can override it).
+    var stripWidth = 1.0
     var fitMode: FitMode = .screen
     var preloadPages = 6
     var preloadNextChapter = true
@@ -369,7 +376,7 @@ struct AppSettings: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case sourceOrder, disabledSources, language, showSuggestive, showErotica, showPornographic, dataSaver,
-             pageDirection, portraitLock, fitMode, preloadPages, preloadNextChapter, downloadAhead, librarySort, domainOverrides
+             pageDirection, portraitLock, stripWidth, fitMode, preloadPages, preloadNextChapter, downloadAhead, librarySort, domainOverrides
     }
 
     private enum LegacyKeys: String, CodingKey { case defaultReadingMode }
@@ -391,6 +398,7 @@ struct AppSettings: Codable, Equatable {
             pageDirection = .ltr
         }
         portraitLock = (try? c.decodeIfPresent(Bool.self, forKey: .portraitLock)) ?? d.portraitLock
+        stripWidth = (try? c.decodeIfPresent(Double.self, forKey: .stripWidth)) ?? d.stripWidth
         fitMode = (try? c.decodeIfPresent(FitMode.self, forKey: .fitMode)) ?? d.fitMode
         preloadPages = (try? c.decodeIfPresent(Int.self, forKey: .preloadPages)) ?? d.preloadPages
         preloadNextChapter = (try? c.decodeIfPresent(Bool.self, forKey: .preloadNextChapter)) ?? d.preloadNextChapter

@@ -37,6 +37,10 @@ struct SettingsView: View {
                         ForEach(PageDirection.allCases) { Text($0.label).tag($0) }
                     }
                     Toggle("Vertical lock (keep the app in portrait)", isOn: $store.settings.portraitLock)
+                    VStack(alignment: .leading) {
+                        Text("Vertical scroll page width: \(Int((store.settings.stripWidth * 100).rounded()))%")
+                        Slider(value: $store.settings.stripWidth, in: Series.stripWidthRange, step: 0.05)
+                    }
                     Picker("Page fit", selection: $store.settings.fitMode) {
                         ForEach(FitMode.allCases) { Text($0.label).tag($0) }
                     }
@@ -47,7 +51,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Reading")
                 } footer: {
-                    Text("Each title remembers scroll or swipe on its own. Manhwa, manhua and webtoons start in vertical scroll; manga start in swipe.")
+                    Text("Each title remembers scroll or swipe on its own. Manhwa, manhua and webtoons start in vertical scroll; manga start in swipe. Page width is the default for vertical scroll; change it for one title with the slider in the reader.")
                 }
 
                 Section {
