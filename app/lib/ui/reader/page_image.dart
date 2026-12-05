@@ -52,6 +52,9 @@ class PageShapes {
   }
 }
 
+/// Page height for [width] and shape [aspect], rounded to whole physical pixels.
+double snappedHeight(double width, double aspect, double dpr) => (width * aspect * dpr).roundToDouble() / dpr;
+
 /// Decode width in physical pixels for the current screen, rounded so the cached
 /// decode can be reused between the strip and swipe modes.
 int decodeWidth(BuildContext context) {
@@ -162,8 +165,9 @@ class _PageImageState extends State<PageImage> {
       return LayoutBuilder(
         builder: (context, c) {
           final w = c.maxWidth.isFinite ? c.maxWidth : MediaQuery.sizeOf(context).width;
+          final dpr = MediaQuery.devicePixelRatioOf(context);
           final h = widget.fit == BoxFit.fitWidth
-              ? w * aspect
+              ? snappedHeight(w, aspect, dpr)
               : (c.maxHeight.isFinite ? c.maxHeight : w * aspect);
           return SizedBox(
             width: w,
@@ -188,11 +192,32 @@ class _PageImageState extends State<PageImage> {
       );
     }
     if (widget.fit == BoxFit.fitWidth) {
-      return AspectRatio(
-        aspectRatio: 1 / aspect,
+      return _SnappedHeight(
+        aspect: aspect,
         child: RawImage(image: info.image, fit: BoxFit.fill, filterQuality: FilterQuality.medium),
       );
     }
     return RawImage(image: info.image, fit: widget.fit, filterQuality: FilterQuality.medium);
+  }
+}
+
+/// Gives a page a height of whole physical pixels (width x shape, rounded), so the seam
+/// between two pages always falls exactly on a pixel row: no faint lines or shimmer at
+/// page boundaries while scrolling.
+class _SnappedHeight extends StatelessWidget {
+  const _SnappedHeight({required this.aspect, required this.child});
+  final double aspect;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    return LayoutBuilder(
+      builder: (context, c) {
+        final w = c.maxWidth;
+        final h = snappedHeight(w, aspect, dpr);
+        return SizedBox(width: w, height: h, child: child);
+      },
+    );
   }
 }

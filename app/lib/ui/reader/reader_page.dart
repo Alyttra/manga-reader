@@ -156,8 +156,9 @@ class _ReaderPageState extends State<ReaderPage> {
 
   double get _fallbackAspect => widget.manga.longStrip ? 2.5 : 1.42;
 
-  double _itemHeight(_Item it, double width) =>
-      it.isDivider ? 140 : width * PageShapes.of(it.url!, _fallbackAspect);
+  double _itemHeight(_Item it, double width) => it.isDivider
+      ? 140
+      : snappedHeight(width, PageShapes.of(it.url!, _fallbackAspect), MediaQuery.devicePixelRatioOf(context));
 
   // Running totals of item heights, so finding the page on screen is a quick binary
   // search instead of re-adding every page on each scroll tick. Rebuilt only when
@@ -222,7 +223,8 @@ class _ReaderPageState extends State<ReaderPage> {
   void _onShapeChanged(String url, double? old, double now) {
     if (_mode != ReadMode.strip || !_scroll.hasClients || !mounted) return;
     final width = MediaQuery.sizeOf(context).width;
-    final delta = width * (now - (old ?? _fallbackAspect));
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final delta = snappedHeight(width, now, dpr) - snappedHeight(width, old ?? _fallbackAspect, dpr);
     if (delta == 0) return;
     final pixels = _scroll.position.pixels;
     // _afterEnds/_beforeEnds still hold the positions from before this change.
@@ -262,7 +264,9 @@ class _ReaderPageState extends State<ReaderPage> {
     }
     if (idx != _current) {
       _current = idx;
-      _preload();
+      // Page boundaries are where hitches were felt: never do the preload work inside
+      // the frame that is scrolling. Run it right after that frame is drawn instead.
+      _schedulePreload();
       if (_controls) setState(() {});
     }
     if (pos.pixels > pos.maxScrollExtent - pos.viewportDimension * 4) _loadNext();
@@ -271,7 +275,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
   void _onPageChanged(int i) {
     _current = i;
-    _preload();
+    _schedulePreload();
     final total = _before.length + _after.length;
     if (i >= total - 4) _loadNext();
     if (i <= 1) _loadPrev();
@@ -281,6 +285,17 @@ class _ReaderPageState extends State<ReaderPage> {
   /// Learns the size of the next 12 pages (download + header only) and decodes the next
   /// 3 at full sharpness before you reach them. Pages behind you get their sizes too, in
   /// case you scroll back.
+  bool _preloadQueued = false;
+
+  void _schedulePreload() {
+    if (_preloadQueued) return;
+    _preloadQueued = true;
+    Timer.run(() {
+      _preloadQueued = false;
+      if (mounted) _preload();
+    });
+  }
+
   void _preload() {
     final all = _all;
     final width = decodeWidth(context);
