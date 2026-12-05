@@ -231,7 +231,6 @@ final class LibraryStore {
         SourceConfig.contentRatings = ratings
         SourceConfig.dataSaver = settings.dataSaver
         SourceConfig.domainOverrides = settings.domainOverrides
-        OrientationLock.set(settings.portraitLock)
     }
 
     func scheduleSave() {
