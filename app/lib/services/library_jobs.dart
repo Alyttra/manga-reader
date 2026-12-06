@@ -15,6 +15,7 @@ import '../sources/source.dart';
 import 'chapter_service.dart';
 import 'library_store.dart';
 import 'mal.dart';
+import 'source_quality.dart';
 import 'tags.dart';
 
 /// Checks saved titles for new chapters and fills in missing genres.
@@ -49,7 +50,8 @@ class LibraryUpdater extends ChangeNotifier {
       await Future.wait(
         chunk.map((s) async {
           final (lists, _) = await ChapterService.fetchChapters(s, enabled);
-          final merged = ChapterService.merge(lists, _store.sourceOrder(s), s.chapterOverrides);
+          final order = _store.sourceOrder(s);
+          final merged = SourceQuality.instance.apply(s, ChapterService.merge(lists, order, s.chapterOverrides), order);
           if (merged.isEmpty) {
             failed++;
           } else {
