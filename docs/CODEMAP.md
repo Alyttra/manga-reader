@@ -28,6 +28,8 @@ Mio Manga is a manga reader for iPad (SideStore sideload) and Android (Obtainium
 | Models | `models/models.dart` | `SourceManga`, `SourceChapter`, `ChapterKey`, `PageRef`, enums `ReadingLayout`, `PageDirection`, `LibrarySort`, `UpdatesGroup` |
 | Build / release | `.github/workflows/flutter.yml`, `app/pubspec.yaml`, `app/android/`, `app/ios/` | see below |
 
+User-facing docs: `docs/INSTALL.md` (tester install steps) and `docs/USER_GUIDE.md` (feature tour). Update USER_GUIDE.md when a user-visible feature changes.
+
 Tests (`app/test/`): `chapter_merge_test`, `backup_test`, `recommendations_test`, `source_quality_test`, `updates_view_test`, `core_test`, `app_test`. Pure logic services are testable; scrapers are not (see Gotchas).
 
 ## Data storage
