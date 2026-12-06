@@ -14,6 +14,7 @@ import '../services/library_store.dart';
 import '../sources/source.dart';
 import 'settings/account_page.dart';
 import 'settings/backup_page.dart';
+import 'settings/feedback_page.dart';
 import 'settings/manual_import_page.dart';
 import 'widgets.dart';
 
@@ -168,6 +169,12 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               _footer("Coming from another app? Search each title and type the chapter you're on."),
               _section('About'),
+              ListTile(
+                leading: const Icon(Icons.rate_review_outlined),
+                title: const Text('Send feedback'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FeedbackPage())),
+              ),
               ListTile(title: const Text('Version'), trailing: Text(_version)),
               ListTile(title: const Text('Saved manga'), trailing: Text('${store.library.length}')),
               const SizedBox(height: 40),

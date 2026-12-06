@@ -15,6 +15,8 @@ A personal iPad manga reader written in SwiftUI. MangaDex is the main source, wi
 
 ## Install on iPad (no Mac, nothing paid)
 
+Friends: send them [docs/INSTALL.md](docs/INSTALL.md).
+
 Every push to `main` builds an unsigned IPA on GitHub Actions and publishes it as a release, together with a SideStore source file.
 
 1. Set up SideStore on the iPad once, using a Windows PC and a free Apple ID: follow https://docs.sidestore.io/docs/installation/prerequisites
