@@ -1,8 +1,9 @@
 name: Build Flutter (Android + iPad)
 
-# The Flutter port of Mio Manga. Every push to main publishes a test pre-release with
-# an Android APK and an iPad IPA. Pre-releases never replace the Swift app in the
-# normal SideStore source (that one follows "latest", which skips pre-releases).
+# Mio Manga (Flutter). Every push to main that touches the app publishes a release with an
+# Android APK, an iPad IPA and the SideStore source (apps.json). The release is marked
+# "latest", so the SideStore source URL .../releases/latest/download/apps.json and
+# Obtainium both get this build.
 
 on:
   push:
@@ -21,8 +22,8 @@ concurrency:
 
 env:
   FLUTTER_VERSION: '3.50.2'
-  VERSION: 0.2.${{ github.run_number }}
-  # Above every Swift build number, so a test build always installs over the Swift app.
+  VERSION: 0.3.${{ github.run_number }}
+  # Far above every Swift build number (last was 65), so this always installs over the Swift app.
   IOS_BUILD: ${{ github.run_number }}000
   # SHA-256 of the app's Android signing certificate. Updates only install if this never changes.
   CERT_SHA256: fcbc6962347128639bae76ffac846f92e898ced4553eb8c96623d569394f7e03
@@ -131,20 +132,76 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
-      - name: Publish test pre-release
+      - name: Publish release and SideStore source
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           ls -l dist
-          FILES="dist/MioManga.ipa"
-          if [ -f dist/signed-ok ]; then FILES="$FILES dist/MioManga.apk"; else
-            echo "::warning::APK not published: add the ANDROID_KEYSTORE_B64 secret first."; fi
+          if [ ! -f dist/signed-ok ]; then
+            echo "::error::The APK isn't signed with the release key (ANDROID_KEYSTORE_B64 secret missing?). Nothing published."
+            exit 1
+          fi
           TAG="flutter-$VERSION"
-          gh release create "$TAG" $FILES --repo "$REPO" --target "$GITHUB_SHA" --prerelease \
-            --title "Mio Manga $VERSION (Flutter test)" \
-            --notes "Flutter test build. iPad: download MioManga.ipa, then SideStore > My Apps > + and pick the file (it replaces the Swift app; your Swift library is only read, never changed). Android: Obtainium tracks these pre-releases."
-          # Keep only the 3 newest Flutter test releases.
-          gh release list --repo "$REPO" --limit 100 --json tagName,isPrerelease \
-            --jq '.[] | select(.isPrerelease and (.tagName|startswith("flutter-"))) | .tagName' \
-            | tail -n +4 | while read -r old; do gh release delete "$old" --repo "$REPO" --cleanup-tag -y; done
+          SIZE=$(stat -c%s dist/MioManga.ipa)
+          DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          cat > dist/apps.json <<JSON
+          {
+            "name": "Mio Manga",
+            "identifier": "io.github.alyttra.mangareader.source",
+            "subtitle": "Personal manga reader",
+            "apps": [
+              {
+                "name": "Mio Manga",
+                "bundleIdentifier": "io.github.alyttra.mangareader",
+                "developerName": "Alyttra",
+                "subtitle": "Read, sort, search and save manga",
+                "localizedDescription": "Personal manga reader with MangaDex and fallback sources.",
+                "iconURL": "https://raw.githubusercontent.com/$REPO/main/docs/icon.png",
+                "tintColor": "#B9A3E3",
+                "versions": [
+                  {
+                    "version": "$VERSION",
+                    "buildVersion": "$IOS_BUILD",
+                    "date": "$DATE",
+                    "downloadURL": "https://github.com/$REPO/releases/download/$TAG/MioManga.ipa",
+                    "size": $SIZE,
+                    "minOSVersion": "15.0"
+                  }
+                ]
+              }
+            ],
+            "news": []
+          }
+          JSON
+          python3 -c "import json; json.load(open('dist/apps.json'))"
+          gh release create "$TAG" dist/MioManga.ipa dist/MioManga.apk dist/apps.json --repo "$REPO" --target "$GITHUB_SHA" --latest \
+            --title "Mio Manga $VERSION" \
+            --notes "iPad: SideStore updates it from the Mio Manga source (or download MioManga.ipa and add it in SideStore > My Apps > +). Android: Obtainium updates it. Your library from the earlier Swift version is brought over on first launch (read only)."
+          # Keep only the 3 newest Flutter releases (the Swift build-N releases stay for rollback).
+          gh release list --repo "$REPO" --limit 100 --json tagName,createdAt \
+            --jq 'map(select(.tagName|startswith("flutter-"))) | sort_by(.createdAt) | reverse | .[3:] | .[].tagName' \
+            | while read -r old; do gh release delete "$old" --repo "$REPO" --cleanup-tag -y; done
+
+      - name: Verify the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          sleep 5
+          mkdir -p verify && cd verify
+          curl -fsSL -o apps.json "https://github.com/$REPO/releases/latest/download/apps.json"
+          python3 - <<'PY'
+          import json, os
+          a = json.load(open('apps.json'))['apps'][0]['versions'][0]
+          assert a['version'] == os.environ['VERSION'], ('latest apps.json is', a['version'])
+          print('SideStore source serves', a['version'], 'build', a['buildVersion'])
+          open('url', 'w').write(a['downloadURL'])
+          PY
+          curl -fsSL -o MioManga.ipa "$(cat url)"
+          unzip -q MioManga.ipa -d ipa
+          file ipa/Payload/Runner.app/Runner | grep -q "Mach-O 64-bit executable arm64"
+          test -d ipa/Payload/Runner.app/Frameworks/App.framework
+          curl -fsSL -o MioManga.apk "https://github.com/$REPO/releases/latest/download/MioManga.apk"
+          unzip -l MioManga.apk | grep -q "lib/arm64-v8a/libapp.so"
+          echo "Published IPA and APK downloaded back and checked."

@@ -3,45 +3,57 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/http.dart';
 import '../../core/net_image.dart';
-import '../../sources/mangadex.dart';
+import '../../models/models.dart';
+import '../../services/chapter_service.dart';
+import '../../services/library_jobs.dart';
+import '../../services/library_store.dart';
+import '../../services/source_quality.dart';
+import '../../sources/source.dart';
 import '../perf_badge.dart';
+import '../widgets.dart';
 import 'page_image.dart';
 
-enum ReadMode { strip, swipe }
-
-/// Swipe direction is one global setting (the person flips it often), never per title.
-class ReaderSettings {
-  static bool rightToLeft = true;
-  static bool showPerf = true;
-}
-
-/// One entry in the reader: a page, or the divider between two chapters.
+/// One entry in the reader: a page, or the divider after a chapter.
 class _Item {
-  _Item.page(this.chapter, this.url, this.pageIndex, this.pageCount) : isDivider = false;
-  _Item.divider(this.chapter) : url = null, pageIndex = 0, pageCount = 0, isDivider = true;
+  _Item.page(this.chapter, PageRef p, this.pageIndex, this.pageCount) : page = p, isDivider = false;
+  _Item.divider(this.chapter) : page = null, pageIndex = 0, pageCount = 0, isDivider = true;
 
   final int chapter; // index into the chapter list
-  final String? url;
+  final PageRef? page;
   final int pageIndex;
   final int pageCount;
   final bool isDivider;
+  String get url => page!.url;
+  Map<String, String> get headers => page!.headers;
 }
 
+/// The reader. Chapters join seamlessly (the next one is added below, the previous one above);
+/// each title remembers scroll or swipe, the swipe direction is one global setting, and the
+/// controls appear on press-and-hold. Progress is kept here and saved on pause, chapter change
+/// and exit, never on every page, so saving can't cost a frame.
 class ReaderPage extends StatefulWidget {
-  const ReaderPage({super.key, required this.manga, required this.chapters, required this.start});
+  const ReaderPage({super.key, required this.seriesId, required this.chapters, required this.start, this.startPage = 0});
 
-  final MdManga manga;
-  final List<MdChapter> chapters;
+  final String seriesId;
+  final List<MergedChapter> chapters;
   final int start;
+  final int startPage;
 
   @override
   State<ReaderPage> createState() => _ReaderPageState();
 }
 
 class _ReaderPageState extends State<ReaderPage> {
-  late ReadMode _mode = widget.manga.longStrip ? ReadMode.strip : ReadMode.swipe;
+  final store = LibraryStore.instance;
+  late List<MergedChapter> _chapters = widget.chapters;
+  late final Series? _series = store.series[widget.seriesId];
+  late ReadingLayout _layout = _series?.layout ?? ReadingLayout.paged;
+  bool get _strip => _layout == ReadingLayout.vertical;
+  bool get _rtl => store.settings.pageDirection == PageDirection.rtl;
   bool _controls = false;
+  bool _showPerf = false;
 
   // Items before the starting chapter grow upward (strip mode) so adding a previous
   // chapter never shifts what you are looking at. _before[0] is the item just above.
@@ -52,59 +64,93 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _loadingNext = false, _loadingPrev = false;
   bool _noNext = false, _noPrev = false;
   String? _error;
+  String? _nextError;
+  final Map<int, SourceID> _loadedFrom = {};
 
   final _scroll = ScrollController();
   PageController? _pager;
   final _centerKey = UniqueKey();
   int _current = 0; // index into the combined list (before reversed + after)
+  int _lastChapterSeen = -1;
   bool _zoomed = false;
-
-  Map<String, String> get _headers => MangaDex.headers;
+  Timer? _commitTimer;
+  String? _toast;
+  Timer? _toastTimer;
 
   List<_Item> get _all => [..._before.reversed, ..._after];
+
+  double get _stripWidth => (_series?.stripWidth ?? store.settings.stripWidth).clamp(0.4, 1.0);
 
   @override
   void initState() {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _scroll.addListener(_onStripScroll);
-    PageShapes.listeners.add(_onShapeChanged);
     _loadStart();
   }
 
   @override
   void dispose() {
+    _commit();
+    _commitTimer?.cancel();
+    _toastTimer?.cancel();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    PageShapes.listeners.remove(_onShapeChanged);
     _scroll.dispose();
     _pager?.dispose();
     super.dispose();
   }
 
-  Future<List<_Item>> _fetch(int chapter) async {
-    final urls = await MangaDex.pages(widget.chapters[chapter].id);
-    return [for (var i = 0; i < urls.length; i++) _Item.page(chapter, urls[i], i, urls.length)];
+  // ---- loading ----
+
+  Future<List<_Item>> _fetch(int c) async {
+    final ch = _chapters[c];
+    List<PageRef>? pages = await DownloadManager.instance.localPages(widget.seriesId, ch.key);
+    if (pages == null) {
+      final (opt, p) = await ChapterService.pages(ch);
+      _loadedFrom[c] = opt.source;
+      pages = p;
+    } else {
+      _loadedFrom.remove(c);
+    }
+    return [for (var i = 0; i < pages.length; i++) _Item.page(c, pages[i], i, pages.length)];
   }
 
   Future<void> _loadStart() async {
     try {
       final items = await _fetch(widget.start);
       if (!mounted) return;
+      final startPage = widget.startPage.clamp(0, items.isEmpty ? 0 : items.length - 1);
+      if (_strip && startPage > 0) {
+        // Learn the real size of the pages above the resume point first, so it opens exactly there.
+        await Future.wait([
+          for (final it in items.take(startPage)) PageShapes.learn(it.url, headers: it.headers),
+        ]).timeout(const Duration(seconds: 5), onTimeout: () => []);
+        if (!mounted) return;
+      }
       setState(() {
         _after.addAll(items);
         _after.add(_Item.divider(widget.start));
-        _pager = PageController();
+        _current = startPage;
+        _lastChapterSeen = widget.start;
+        _pager = PageController(initialPage: startPage);
       });
+      if (_strip && startPage > 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_scroll.hasClients) _scroll.jumpTo(_offsetOf(startPage, _pageWidth));
+        });
+      }
       _preload();
+      _scheduleCommit();
+      _downloadAhead();
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = describe(e));
     }
   }
 
   Future<void> _loadNext() async {
     if (_loadingNext || _noNext) return;
     final next = _lastLoaded + 1;
-    if (next >= widget.chapters.length) {
+    if (next >= _chapters.length) {
       setState(() => _noNext = true);
       return;
     }
@@ -116,9 +162,10 @@ class _ReaderPageState extends State<ReaderPage> {
         _after.addAll(items);
         _after.add(_Item.divider(next));
         _lastLoaded = next;
+        _nextError = null;
       });
-    } catch (_) {
-      // Leave it; the divider offers a retry by scrolling again.
+    } catch (e) {
+      if (mounted) setState(() => _nextError = describe(e));
     } finally {
       _loadingNext = false;
     }
@@ -143,9 +190,7 @@ class _ReaderPageState extends State<ReaderPage> {
         _current += added;
       });
       // In swipe mode the list grew at the front: stay on the same page.
-      if (_mode == ReadMode.swipe && _pager?.hasClients == true) {
-        _pager!.jumpToPage(_current);
-      }
+      if (!_strip && _pager?.hasClients == true) _pager!.jumpToPage(_current);
     } catch (_) {
     } finally {
       _loadingPrev = false;
@@ -154,25 +199,21 @@ class _ReaderPageState extends State<ReaderPage> {
 
   // ---- position tracking and preloading ----
 
-  double get _fallbackAspect => widget.manga.longStrip ? 2.5 : 1.42;
+  double get _pageWidth => MediaQuery.sizeOf(context).width * _stripWidth;
 
-  double _itemHeight(_Item it, double width) => it.isDivider
-      ? 140
-      : snappedHeight(width, PageShapes.of(it.url!, _fallbackAspect), MediaQuery.devicePixelRatioOf(context));
+  double _fallbackAspect() => _strip ? 2.5 : 1.42;
 
-  // Running totals of item heights, so finding the page on screen is a quick binary
-  // search instead of re-adding every page on each scroll tick. Rebuilt only when
-  // pages are added or a page's real shape becomes known.
+  double _itemHeight(_Item it, double width) =>
+      it.isDivider ? 140 : snappedHeight(width, PageShapes.of(it.url, _fallbackAspect()), MediaQuery.devicePixelRatioOf(context));
+
+  // Running totals of item heights, so finding the page on screen is a binary search.
   List<double> _afterEnds = const [];
   List<double> _beforeEnds = const [];
   int _endsVersion = -1, _endsAfter = -1, _endsBefore = -1;
   double _endsWidth = -1;
 
   void _refreshEnds(double width) {
-    if (_endsVersion == PageShapes.version &&
-        _endsAfter == _after.length &&
-        _endsBefore == _before.length &&
-        _endsWidth == width) {
+    if (_endsVersion == PageShapes.version && _endsAfter == _after.length && _endsBefore == _before.length && _endsWidth == width) {
       return;
     }
     List<double> sums(List<_Item> items) {
@@ -193,7 +234,6 @@ class _ReaderPageState extends State<ReaderPage> {
     _endsWidth = width;
   }
 
-  /// First index whose running total is greater than [y].
   static int _firstAbove(List<double> ends, double y) {
     var lo = 0, hi = ends.length;
     while (lo < hi) {
@@ -217,43 +257,21 @@ class _ReaderPageState extends State<ReaderPage> {
     return -_beforeEnds[_before.length - 1 - index];
   }
 
-  /// Keeps the view perfectly still when a page outside it changes height (its real size
-  /// became known after a placeholder was shown). Without this, everything below that page
-  /// would shift, which reads as a jump while scrolling.
-  void _onShapeChanged(String url, double? old, double now) {
-    if (_mode != ReadMode.strip || !_scroll.hasClients || !mounted) return;
-    final width = MediaQuery.sizeOf(context).width;
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    final delta = snappedHeight(width, now, dpr) - snappedHeight(width, old ?? _fallbackAspect, dpr);
-    if (delta == 0) return;
-    final pixels = _scroll.position.pixels;
-    // _afterEnds/_beforeEnds still hold the positions from before this change.
-    _applyShapeCorrection(url, delta, pixels);
-    // Bring the cached positions up to date with this change.
-    _refreshEnds(width);
-  }
-
-  void _applyShapeCorrection(String url, double delta, double pixels) {
-    final ai = _after.indexWhere((it) => it.url == url);
-    if (ai >= 0) {
-      final top = ai == 0 ? 0.0 : (ai - 1 < _afterEnds.length ? _afterEnds[ai - 1] : double.infinity);
-      if (top < pixels) _scroll.position.correctBy(delta);
-      return;
-    }
-    final bi = _before.indexWhere((it) => it.url == url);
-    if (bi >= 0) {
-      // Earlier chapters grow upward from the start point.
-      final top = bi < _beforeEnds.length ? -_beforeEnds[bi] : double.negativeInfinity;
-      if (top >= pixels) _scroll.position.correctBy(-delta);
+  /// Keeps the view perfectly still when a laid-out page outside it changes height.
+  void _onPageResize(double delta, double topY, bool growsUp) {
+    if (!_strip || !_scroll.hasClients) return;
+    if (!growsUp && topY < 0) {
+      _scroll.position.correctBy(delta);
+    } else if (growsUp && topY >= 0) {
+      _scroll.position.correctBy(-delta);
     }
   }
 
   void _onStripScroll() {
-    if (!_scroll.hasClients) return;
+    if (!_scroll.hasClients || _after.isEmpty) return;
     final pos = _scroll.position;
-    final width = MediaQuery.sizeOf(context).width;
+    final width = _pageWidth;
     _refreshEnds(width);
-    // Offset 0 is the top of the starting chapter; negative offsets are previous chapters.
     final probe = pos.pixels + pos.viewportDimension / 2;
     int idx;
     if (probe >= 0 || _before.isEmpty) {
@@ -262,29 +280,38 @@ class _ReaderPageState extends State<ReaderPage> {
       final i = _firstAbove(_beforeEnds, -probe).clamp(0, _before.length - 1);
       idx = _before.length - 1 - i;
     }
-    if (idx != _current) {
-      _current = idx;
-      // Page boundaries are where hitches were felt: never do the preload work inside
-      // the frame that is scrolling. Run it right after that frame is drawn instead.
-      _schedulePreload();
-      if (_controls) setState(() {});
-    }
+    if (idx != _current) _arrive(idx);
     if (pos.pixels > pos.maxScrollExtent - pos.viewportDimension * 4) _loadNext();
     if (pos.pixels < pos.minScrollExtent + pos.viewportDimension) _loadPrev();
   }
 
   void _onPageChanged(int i) {
-    _current = i;
-    _schedulePreload();
+    _arrive(i);
     final total = _before.length + _after.length;
     if (i >= total - 4) _loadNext();
     if (i <= 1) _loadPrev();
+  }
+
+  /// A new page is in view: preload, and note a chapter change.
+  void _arrive(int idx) {
+    _current = idx;
+    // Page boundaries are where hitches were felt: never do work inside the scrolling frame.
+    _schedulePreload();
+    _scheduleCommit();
+    final all = _all;
+    if (idx < all.length) {
+      final c = all[idx].chapter;
+      if (c != _lastChapterSeen) {
+        if (_lastChapterSeen >= 0 && c > _lastChapterSeen) _markRead(_lastChapterSeen);
+        _lastChapterSeen = c;
+        _commit();
+        _downloadAhead();
+        _showToast(_chapters[c].displayTitle);
+      }
+    }
     if (_controls) setState(() {});
   }
 
-  /// Learns the size of the next 12 pages (download + header only) and decodes the next
-  /// 3 at full sharpness before you reach them. Pages behind you get their sizes too, in
-  /// case you scroll back.
   bool _preloadQueued = false;
 
   void _schedulePreload() {
@@ -296,25 +323,177 @@ class _ReaderPageState extends State<ReaderPage> {
     });
   }
 
+  /// Learns the size of the pages ahead (download + header only) and decodes the next 3 at
+  /// full sharpness. Pages behind you get their sizes too, in case you scroll back.
   void _preload() {
     final all = _all;
     final width = decodeWidth(context);
-    for (var k = 1; k <= 12 && _current + k < all.length; k++) {
+    final ahead = store.settings.preloadPages.clamp(2, 30) * 2;
+    for (var k = 1; k <= ahead && _current + k < all.length; k++) {
       final it = all[_current + k];
-      if (it.url == null) continue;
-      PageShapes.learn(it.url!, headers: _headers);
-      if (k <= 3) {
-        precacheImage(
-          NetImage.sized(it.url!, headers: _headers, width: width),
-          context,
-          onError: (_, _) {},
-        );
-      }
+      if (it.isDivider) continue;
+      PageShapes.learn(it.url, headers: it.headers);
+      if (k <= 3) precacheImage(NetImage.sized(it.url, headers: it.headers, width: width), context, onError: (_, _) {});
     }
-    for (var k = 1; k <= 3 && _current - k >= 0; k++) {
+    for (var k = 1; k <= 4 && _current - k >= 0; k++) {
       final it = all[_current - k];
-      if (it.url != null) PageShapes.learn(it.url!, headers: _headers);
+      if (!it.isDivider) PageShapes.learn(it.url, headers: it.headers);
     }
+    // Fetch the next chapter early so it is ready when you get there.
+    if (_current < all.length) {
+      final it = all[_current];
+      final lead = store.settings.preloadNextChapter ? (store.settings.preloadPages ~/ 2).clamp(4, 15) : 1;
+      if (it.chapter == _lastLoaded && (it.isDivider || it.pageIndex >= it.pageCount - 1 - lead)) _loadNext();
+    }
+  }
+
+  // ---- progress ----
+
+  void _scheduleCommit() {
+    _commitTimer?.cancel();
+    _commitTimer = Timer(const Duration(seconds: 2), _commit);
+  }
+
+  /// Saves where you are (chapter, page) and marks a finished chapter read.
+  void _commit() {
+    _commitTimer?.cancel();
+    final all = _all;
+    if (all.isEmpty || _current >= all.length) return;
+    final it = all[_current];
+    final key = _chapters[it.chapter].key;
+    final count = it.isDivider ? 1 : it.pageCount;
+    final page = it.isDivider ? 0 : it.pageIndex;
+    final s = store.series[widget.seriesId];
+    if (s == null) return;
+    final finished = it.isDivider || page >= count - 1;
+    if (s.lastChapterKey == key && s.lastPageIndex == page && s.lastPageCount == count && (!finished || s.readChapters.contains(key))) {
+      return;
+    }
+    store.mutate(widget.seriesId, (s) {
+      s.lastChapterKey = key;
+      s.lastPageIndex = it.isDivider ? 0 : page;
+      s.lastPageCount = it.isDivider ? 1 : count;
+      s.lastRead = DateTime.now();
+      if (finished) s.readChapters.add(key);
+    });
+  }
+
+  void _markRead(int c) {
+    if (c < 0 || c >= _chapters.length) return;
+    final key = _chapters[c].key;
+    if (store.series[widget.seriesId]?.readChapters.contains(key) == true) return;
+    store.mutate(widget.seriesId, (s) => s.readChapters.add(key));
+  }
+
+  /// Keeps the next few chapters of saved manga downloaded for offline reading.
+  void _downloadAhead() {
+    final s = store.series[widget.seriesId];
+    final n = store.settings.downloadAhead;
+    if (s == null || !s.inLibrary || n <= 0) return;
+    final c = _lastChapterSeen < 0 ? widget.start : _lastChapterSeen;
+    final upcoming = _chapters.skip(c + 1).take(n).toList();
+    if (upcoming.isNotEmpty) DownloadManager.instance.enqueue(s, upcoming);
+  }
+
+  void _showToast(String text) {
+    _toastTimer?.cancel();
+    setState(() => _toast = text);
+    _toastTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _toast = null);
+    });
+  }
+
+  // ---- actions ----
+
+  int get _currentChapter {
+    final all = _all;
+    return all.isEmpty || _current >= all.length ? widget.start : all[_current].chapter;
+  }
+
+  void _setLayout(ReadingLayout l) {
+    if (l == _layout) return;
+    final keep = _current;
+    store.mutate(widget.seriesId, (s) => s.readingLayout = l);
+    setState(() {
+      _layout = l;
+      _zoomed = false;
+      _pager?.dispose();
+      _pager = PageController(initialPage: keep);
+    });
+    if (_strip) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) _scroll.jumpTo(_offsetOf(keep, _pageWidth));
+      });
+    }
+  }
+
+  /// Reopens the reader at [chapter] (Previous / Next chapter, or after switching source).
+  void _reopen(int chapter, {int page = 0}) {
+    _commit();
+    Navigator.of(context).pushReplacement(
+      PageRouteBuilder(
+        pageBuilder: (_, _, _) => ReaderPage(seriesId: widget.seriesId, chapters: _chapters, start: chapter, startPage: page),
+        transitionDuration: Duration.zero,
+      ),
+    );
+  }
+
+  void _goNext() {
+    final c = _currentChapter;
+    if (c + 1 >= _chapters.length) return;
+    _markRead(c);
+    final idx = _all.indexWhere((it) => it.chapter == c + 1 && !it.isDivider);
+    if (idx >= 0) {
+      _jumpTo(idx);
+    } else {
+      _reopen(c + 1);
+    }
+  }
+
+  void _goPrev() {
+    final c = _currentChapter;
+    if (c <= 0) return;
+    final idx = _all.indexWhere((it) => it.chapter == c - 1 && !it.isDivider);
+    if (idx >= 0) {
+      _jumpTo(idx);
+    } else {
+      _reopen(c - 1);
+    }
+  }
+
+  void _jumpTo(int idx) {
+    if (_strip) {
+      if (_scroll.hasClients) _scroll.jumpTo(_offsetOf(idx, _pageWidth));
+    } else {
+      _pager?.jumpToPage(idx);
+    }
+    _arrive(idx);
+  }
+
+  void _switchSource(SourceID src) {
+    final c = _currentChapter;
+    final ch = _chapters[c];
+    store.prefer(src, ch.key, widget.seriesId, from: ch.chosen.source);
+    final s = store.series[widget.seriesId];
+    if (s == null) return;
+    _chapters = SourceQuality.instance.apply(s, _chapters, store.sourceOrder(s));
+    _reopen(c);
+  }
+
+  /// In swipe mode, a tap near the left or right edge turns the page; any tap hides the controls.
+  void _onTapUp(TapUpDetails d) {
+    if (_controls) {
+      setState(() => _controls = false);
+      return;
+    }
+    if (_strip || _pager == null || !_pager!.hasClients) return;
+    final w = MediaQuery.sizeOf(context).width;
+    final x = d.globalPosition.dx / w;
+    if (x > 0.22 && x < 0.78) return;
+    final leftSide = x <= 0.22;
+    final forward = _rtl ? leftSide : !leftSide;
+    final target = (_current + (forward ? 1 : -1)).clamp(0, _all.length - 1);
+    _pager!.animateToPage(target, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
   }
 
   // ---- UI ----
@@ -323,41 +502,45 @@ class _ReaderPageState extends State<ReaderPage> {
     final all = _all;
     if (all.isEmpty || _current >= all.length) return '';
     final it = all[_current];
-    final ch = widget.chapters[it.chapter];
-    if (it.isDivider) return 'End of ${ch.label}';
-    return '${ch.label} · Page ${it.pageIndex + 1} of ${it.pageCount}';
-  }
-
-  void _switchMode() {
-    final keep = _current;
-    setState(() {
-      _mode = _mode == ReadMode.strip ? ReadMode.swipe : ReadMode.strip;
-      _zoomed = false;
-      _pager?.dispose();
-      _pager = PageController(initialPage: keep);
-    });
-    if (_mode == ReadMode.strip) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!_scroll.hasClients) return;
-        _scroll.jumpTo(_offsetOf(keep, MediaQuery.sizeOf(context).width));
-      });
-    }
+    final ch = _chapters[it.chapter];
+    if (it.isDivider) return 'End of ${ch.displayTitle}';
+    return '${ch.displayTitle} · Page ${it.pageIndex + 1} of ${it.pageCount}';
   }
 
   @override
   Widget build(BuildContext context) {
     Widget body;
     if (_error != null) {
-      body = Center(child: Text('Could not open this chapter.\n$_error', textAlign: TextAlign.center));
+      body = Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Could not open this chapter.\n$_error', textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () {
+                  setState(() => _error = null);
+                  _loadStart();
+                },
+                child: const Text('Retry'),
+              ),
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+            ],
+          ),
+        ),
+      );
     } else if (_after.isEmpty) {
       body = const Center(child: CircularProgressIndicator());
     } else {
-      body = _mode == ReadMode.strip ? _strip() : _swipe();
+      body = _strip ? _stripView() : _swipeView();
     }
     return Scaffold(
       backgroundColor: Colors.black,
       body: GestureDetector(
         behavior: HitTestBehavior.translucent,
+        onTapUp: _onTapUp,
         onLongPress: () {
           HapticFeedback.selectionClick();
           setState(() => _controls = !_controls);
@@ -365,9 +548,25 @@ class _ReaderPageState extends State<ReaderPage> {
         child: Stack(
           children: [
             Positioned.fill(child: body),
+            if (_toast != null && !_controls)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  child: Center(
+                    child: Container(
+                      margin: const EdgeInsets.only(top: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.75), borderRadius: BorderRadius.circular(20)),
+                      child: Text(_toast!, style: const TextStyle(color: Colors.white)),
+                    ),
+                  ),
+                ),
+              ),
             if (_controls) _topBar(),
             if (_controls) _bottomBar(),
-            if (ReaderSettings.showPerf)
+            if (_showPerf)
               Positioned(
                 top: _controls ? 64 : 8,
                 left: 0,
@@ -380,8 +579,7 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Widget _strip() {
-    // Builds only the pages near the screen; ~3 screens ahead are laid out and decoded early.
+  Widget _stripView() {
     return CustomScrollView(
       controller: _scroll,
       center: _centerKey,
@@ -389,109 +587,186 @@ class _ReaderPageState extends State<ReaderPage> {
       physics: const BouncingScrollPhysics(),
       slivers: [
         SliverList(
-          delegate: SliverChildBuilderDelegate(
-            (context, i) => _stripItem(_before[i]),
-            childCount: _before.length,
-          ),
+          delegate: SliverChildBuilderDelegate((context, i) => _stripItem(_before[i], growsUp: true), childCount: _before.length),
         ),
         SliverList(
           key: _centerKey,
-          delegate: SliverChildBuilderDelegate(
-            (context, i) => _stripItem(_after[i]),
-            childCount: _after.length,
-          ),
+          delegate: SliverChildBuilderDelegate((context, i) => _stripItem(_after[i]), childCount: _after.length),
         ),
         if (_noNext) const SliverToBoxAdapter(child: _EndNote()),
+        if (_nextError != null)
+          SliverToBoxAdapter(
+            child: _RetryNote(
+              message: "Couldn't load the next chapter: $_nextError",
+              onRetry: () {
+                setState(() => _nextError = null);
+                _loadNext();
+              },
+            ),
+          ),
       ],
     );
   }
 
-  Widget _stripItem(_Item it) {
-    if (it.isDivider) return _Divider(chapters: widget.chapters, index: it.chapter);
-    return PageImage(
+  Widget _stripItem(_Item it, {bool growsUp = false}) {
+    if (it.isDivider) return _Divider(chapters: _chapters, index: it.chapter);
+    final page = PageImage(
+      growsUp: growsUp,
+      onResize: _onPageResize,
       key: ValueKey(it.url),
-      url: it.url!,
-      headers: _headers,
+      url: it.url,
+      headers: it.headers,
       fit: BoxFit.fitWidth,
-      fallbackAspect: widget.manga.longStrip ? 2.5 : 1.42,
+      fallbackAspect: _fallbackAspect(),
     );
+    if (_stripWidth >= 1) return page;
+    return Center(child: SizedBox(width: _pageWidth, child: page));
   }
 
-  Widget _swipe() {
+  Widget _swipeView() {
     final all = _all;
     return PageView.builder(
       controller: _pager,
-      reverse: ReaderSettings.rightToLeft,
+      reverse: _rtl,
       physics: _zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
       onPageChanged: _onPageChanged,
       itemCount: all.length,
       itemBuilder: (context, i) {
         final it = all[i];
-        if (it.isDivider) {
-          return Center(
-            child: _Divider(chapters: widget.chapters, index: it.chapter),
-          );
-        }
+        if (it.isDivider) return Center(child: _Divider(chapters: _chapters, index: it.chapter));
         return _ZoomPage(
           key: ValueKey(it.url),
           onZoomChanged: (z) {
             if (z != _zoomed) setState(() => _zoomed = z);
           },
-          child: PageImage(url: it.url!, headers: _headers, fit: BoxFit.contain),
+          child: PageImage(url: it.url, headers: it.headers, fit: BoxFit.contain),
         );
       },
     );
   }
 
   Widget _topBar() {
+    final c = _currentChapter;
+    final ch = _chapters[c];
+    final from = _loadedFrom[c];
     return Positioned(
       left: 0,
       right: 0,
       top: 0,
       child: Container(
-        color: Colors.black.withValues(alpha: 0.82),
+        color: Colors.black.withValues(alpha: 0.85),
         child: SafeArea(
           bottom: false,
-          child: Row(
-            children: [
-              IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.pop(context)),
-              Expanded(
-                child: Text(
-                  widget.manga.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+          child: Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Row(
+              children: [
+                IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.pop(context)),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(_series?.title ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      Text(ch.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                    ],
+                  ),
                 ),
-              ),
-              TextButton.icon(
-                onPressed: _switchMode,
-                icon: Icon(_mode == ReadMode.strip ? Icons.swap_vert : Icons.swap_horiz),
-                label: Text(_mode == ReadMode.strip ? 'Scroll' : 'Swipe'),
-              ),
-              if (_mode == ReadMode.swipe)
-                TextButton(
-                  onPressed: () => setState(() => ReaderSettings.rightToLeft = !ReaderSettings.rightToLeft),
-                  child: Text(ReaderSettings.rightToLeft ? 'Right to left' : 'Left to right'),
-                ),
-              if (_mode == ReadMode.strip)
+                if (ch.sources.length > 1 || from != null)
+                  PopupMenuButton<SourceID>(
+                    tooltip: 'Read from',
+                    onSelected: _switchSource,
+                    itemBuilder: (_) => [
+                      for (final src in ch.sources)
+                        CheckedPopupMenuItem(value: src, checked: src == (from ?? ch.chosen.source), child: Text(SourceRegistry.name(src))),
+                    ],
+                    child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: SourceBadge(from ?? ch.chosen.source)),
+                  ),
                 IconButton(
-                  tooltip: 'Run speed test',
-                  icon: const Icon(Icons.play_circle_outline),
-                  onPressed: () {
-                    setState(() {
-                      _controls = false;
-                      ReaderSettings.showPerf = true;
-                    });
-                    runSpeedTest(context, _scroll);
-                  },
+                  tooltip: 'Smoothness meter',
+                  icon: Icon(_showPerf ? Icons.speed : Icons.speed_outlined, color: _showPerf ? Colors.lightGreenAccent : null),
+                  onPressed: () => setState(() => _showPerf = !_showPerf),
                 ),
-              IconButton(
-                tooltip: 'Smoothness meter',
-                icon: Icon(
-                  ReaderSettings.showPerf ? Icons.speed : Icons.speed_outlined,
-                  color: ReaderSettings.showPerf ? Colors.lightGreenAccent : null,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _bottomBar() {
+    final c = _currentChapter;
+    final prev = _chapterButton('Previous', c > 0, _goPrev, pointsLeft: !_rtl);
+    final next = _chapterButton('Next', c + 1 < _chapters.length, _goNext, pointsLeft: _rtl);
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: Container(
+        color: Colors.black.withValues(alpha: 0.85),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_positionLabel, textAlign: TextAlign.center),
+              const SizedBox(height: 10),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SegmentedButton<ReadingLayout>(
+                    segments: const [
+                      ButtonSegment(value: ReadingLayout.paged, icon: Icon(Icons.auto_stories_outlined), label: Text('Swipe')),
+                      ButtonSegment(value: ReadingLayout.vertical, icon: Icon(Icons.swap_vert), label: Text('Scroll')),
+                    ],
+                    selected: {_layout},
+                    onSelectionChanged: (v) => _setLayout(v.first),
+                  ),
+                  if (!_strip)
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        store.settings.pageDirection = _rtl ? PageDirection.ltr : PageDirection.rtl;
+                        store.settingsChanged();
+                        setState(() {});
+                      },
+                      icon: Icon(_rtl ? Icons.arrow_back : Icons.arrow_forward),
+                      label: Text(store.settings.pageDirection.label),
+                    ),
+                ],
+              ),
+              if (_strip)
+                Row(
+                  children: [
+                    const Text('Width', style: TextStyle(fontSize: 12)),
+                    Expanded(
+                      child: Slider(
+                        value: _stripWidth,
+                        min: 0.4,
+                        max: 1.0,
+                        divisions: 12,
+                        onChanged: (w) {
+                          // Keep the same page in view when the width (and so every height) changes.
+                          final keep = _current;
+                          store.mutate(widget.seriesId, (s) => s.stripWidth = (w * 20).round() / 20);
+                          setState(() {});
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (_scroll.hasClients) _scroll.jumpTo(_offsetOf(keep, _pageWidth));
+                          });
+                        },
+                      ),
+                    ),
+                    Text('${(_stripWidth * 100).round()}%', style: const TextStyle(fontSize: 12)),
+                  ],
                 ),
-                onPressed: () => setState(() => ReaderSettings.showPerf = !ReaderSettings.showPerf),
+              const SizedBox(height: 6),
+              // Previous and Next sit on the side that matches the swipe direction.
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: _rtl && !_strip ? [next, prev] : [prev, next],
               ),
             ],
           ),
@@ -500,15 +775,13 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Widget _bottomBar() {
-    return Positioned(
-      left: 0,
-      right: 0,
-      bottom: 0,
-      child: Container(
-        color: Colors.black.withValues(alpha: 0.82),
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        child: SafeArea(top: false, child: Text(_positionLabel, textAlign: TextAlign.center)),
+  Widget _chapterButton(String label, bool enabled, VoidCallback onTap, {required bool pointsLeft}) {
+    final icon = Icon(pointsLeft ? Icons.keyboard_double_arrow_left : Icons.keyboard_double_arrow_right);
+    return TextButton(
+      onPressed: enabled ? onTap : null,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: pointsLeft ? [icon, const SizedBox(width: 4), Text(label)] : [Text(label), const SizedBox(width: 4), icon],
       ),
     );
   }
@@ -526,10 +799,7 @@ class _ZoomPage extends StatefulWidget {
 
 class _ZoomPageState extends State<_ZoomPage> with SingleTickerProviderStateMixin {
   final _ctrl = TransformationController();
-  late final AnimationController _anim = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 220),
-  );
+  late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(milliseconds: 220));
   Animation<Matrix4>? _tween;
   Offset _tapAt = Offset.zero;
 
@@ -555,10 +825,7 @@ class _ZoomPageState extends State<_ZoomPage> with SingleTickerProviderStateMixi
         : (Matrix4.identity()
             ..translateByDouble(-_tapAt.dx * (scale - 1), -_tapAt.dy * (scale - 1), 0, 1)
             ..scaleByDouble(scale, scale, 1, 1));
-    _tween = Matrix4Tween(
-      begin: _ctrl.value,
-      end: target,
-    ).animate(CurvedAnimation(parent: _anim, curve: Curves.easeOutCubic));
+    _tween = Matrix4Tween(begin: _ctrl.value, end: target).animate(CurvedAnimation(parent: _anim, curve: Curves.easeOutCubic));
     _anim.forward(from: 0);
   }
 
@@ -579,7 +846,7 @@ class _ZoomPageState extends State<_ZoomPage> with SingleTickerProviderStateMixi
 
 class _Divider extends StatelessWidget {
   const _Divider({required this.chapters, required this.index});
-  final List<MdChapter> chapters;
+  final List<MergedChapter> chapters;
   final int index;
 
   @override
@@ -591,12 +858,9 @@ class _Divider extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('Finished ${chapters[index].label}', style: const TextStyle(color: Colors.white70)),
+            Text('Finished ${chapters[index].displayTitle}', style: const TextStyle(color: Colors.white70)),
             const SizedBox(height: 6),
-            Text(
-              next == null ? 'No more chapters' : 'Next: ${next.label}',
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
+            Text(next == null ? 'No more chapters' : 'Next: ${next.displayTitle}', style: const TextStyle(fontWeight: FontWeight.w600)),
           ],
         ),
       ),
@@ -607,6 +871,16 @@ class _Divider extends StatelessWidget {
 class _EndNote extends StatelessWidget {
   const _EndNote();
   @override
-  Widget build(BuildContext context) =>
-      const SizedBox(height: 200, child: Center(child: Text("You're all caught up")));
+  Widget build(BuildContext context) => const SizedBox(height: 200, child: Center(child: Text("You're all caught up")));
+}
+
+class _RetryNote extends StatelessWidget {
+  const _RetryNote({required this.message, required this.onRetry});
+  final String message;
+  final VoidCallback onRetry;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(24),
+    child: Column(children: [Text(message, textAlign: TextAlign.center), TextButton(onPressed: onRetry, child: const Text('Retry'))]),
+  );
 }

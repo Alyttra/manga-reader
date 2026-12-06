@@ -1,0 +1,700 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/http.dart';
+import '../core/kv.dart';
+import '../models/models.dart';
+import '../sources/mangadex.dart';
+import '../sources/source.dart';
+import 'chapter_service.dart';
+import 'library_store.dart';
+import 'mal.dart';
+import 'tags.dart';
+
+enum TagState { none, include, exclude }
+
+/// A named set of Discover filters.
+class Preset {
+  Preset({
+    required this.id,
+    required this.name,
+    required this.include,
+    required this.exclude,
+    required this.ratings,
+    required this.languages,
+    required this.sort,
+  });
+  final String id;
+  String name;
+  final List<String> include, exclude, ratings, languages;
+  final String sort;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'include': include,
+    'exclude': exclude,
+    'ratings': ratings,
+    'languages': languages,
+    'sort': sort,
+  };
+  static Preset fromJson(Map j) {
+    List<String> l(String k) => [for (final v in (j[k] as List? ?? [])) '$v'];
+    return Preset(
+      id: '${j['id']}',
+      name: '${j['name']}',
+      include: l('include'),
+      exclude: l('exclude'),
+      ratings: l('ratings'),
+      languages: l('languages'),
+      sort: '${j['sort']}',
+    );
+  }
+}
+
+/// A result that passes the filters, with its content level and what couldn't be confirmed.
+class Shown {
+  Shown(this.result, this.level, this.doubts);
+  final SearchResult result;
+  final ContentRating? level;
+  final List<String> doubts;
+}
+
+enum _Verdict { show, hide, checking }
+
+/// State behind Discover: the merged tag list, the chosen filters and the results.
+class DiscoverModel extends ChangeNotifier {
+  DiscoverModel._() {
+    _loadFilters();
+    _loadPresets();
+    FactsStore.instance.addListener(_factsChanged);
+  }
+  static final instance = DiscoverModel._();
+
+  // Tags
+  Map<SourceID, List<SourceTag>> catalogs = {};
+  Map<SourceID, String> tagFailures = {};
+  List<SourceTag> malGenres = [];
+  List<MergedTag> tags = [];
+  bool loadingTags = false;
+
+  // Filters (saved between launches)
+  Set<String> include = {};
+  Set<String> exclude = {};
+  BrowseSort sort = BrowseSort.popular;
+  Set<ContentRating> ratings = {ContentRating.safe, ContentRating.suggestive};
+  Set<OriginalLanguage> languages = OriginalLanguage.values.toSet();
+
+  // Results
+  List<RatedManga> rated = [];
+  Map<SourceID, String> failures = {};
+  Map<SourceID, String> skipped = {};
+  List<String> ignoredForRating = [];
+  bool loading = false;
+  bool hasMore = false;
+  String? ratingError;
+  bool loadedOnce = false;
+  Set<SourceID> waitingOn = {};
+
+  List<SourceID> _sources = [];
+  Map<SourceID, (List<SourceTag>, List<SourceTag>)> _plans = {};
+  Map<SourceID, int> _pages = {};
+  Map<SourceID, Set<String>> _seen = {};
+  Set<SourceID> _exhausted = {};
+  int _malPage = 0;
+  Set<ContentRating> _allowed = {ContentRating.safe, ContentRating.suggestive};
+  int _generation = 0;
+  int _tagGeneration = 0;
+  Future<void>? _tagTask;
+
+  final List<SearchResult> _found = [];
+  final Map<String, Set<String>> _listedTags = {};
+  final Map<String, Set<String>> _serverTags = {};
+
+  /// MangaDex ids checked for readable chapters in the reading language (live, never saved).
+  final Set<String> _mdReadable = {};
+  final Set<String> _mdChecked = {};
+
+  Set<ContentRating> get effectiveRatings {
+    final r = ratings.intersection(_allowed);
+    return r.isEmpty ? _allowed : r;
+  }
+
+  bool get hasChaptersOnly => LibraryStore.instance.settings.hasChaptersOnly;
+
+  void _factsChanged() {
+    if (_found.isNotEmpty) notifyListeners();
+  }
+
+  void toggleRating(ContentRating r) {
+    ratings.contains(r) ? ratings.remove(r) : ratings.add(r);
+    _saveFilters();
+  }
+
+  void toggleLanguage(OriginalLanguage l) {
+    languages.contains(l) ? languages.remove(l) : languages.add(l);
+    if (languages.isEmpty) languages = OriginalLanguage.values.toSet();
+    _saveFilters();
+  }
+
+  void setSort(BrowseSort s) {
+    sort = s;
+    _saveFilters();
+  }
+
+  TagState state(String key) =>
+      include.contains(key) ? TagState.include : (exclude.contains(key) ? TagState.exclude : TagState.none);
+
+  /// MangaDex-style tap: off → include → exclude → off.
+  void cycle(String key) {
+    switch (state(key)) {
+      case TagState.none:
+        include.add(key);
+      case TagState.include:
+        include.remove(key);
+        exclude.add(key);
+      case TagState.exclude:
+        exclude.remove(key);
+    }
+    _saveFilters();
+  }
+
+  void clearTags() {
+    include = {};
+    exclude = {};
+    _saveFilters();
+  }
+
+  String nameOf(String key) =>
+      tags.where((t) => t.key == key).firstOrNull?.name ?? malGenres.where((t) => t.key == key).firstOrNull?.name ?? key;
+
+  // ---- Tag catalogs ----
+
+  /// Starts loading each enabled site's tags (cached three days); each list merges in as it arrives.
+  Future<void> startTags(List<SourceID> sources, {bool force = false}) {
+    _sources = sources;
+    final g = ++_tagGeneration;
+    final ids = sources.where((id) => SourceRegistry.source(id) is TagBrowsable).toList();
+    catalogs.removeWhere((k, _) => !ids.contains(k));
+    tagFailures = {};
+    tags = TagMerger.merge(catalogs, sources);
+    loadingTags = true;
+    notifyListeners();
+    final jobs = [
+      for (final id in ids)
+        _fetchTags(id, force).then((r) {
+          if (g != _tagGeneration) return;
+          if (r.$1 != null) {
+            catalogs[id] = r.$1!;
+            tagFailures.remove(id);
+          } else {
+            tagFailures[id] = r.$2 ?? 'Failed';
+          }
+          tags = TagMerger.merge(catalogs, _sources);
+          notifyListeners();
+        }),
+      fetchMalGenres(force).then((t) {
+        if (t != null && g == _tagGeneration) malGenres = t;
+      }),
+    ];
+    return _tagTask = Future.wait(jobs).then((_) {
+      if (g == _tagGeneration) {
+        loadingTags = false;
+        notifyListeners();
+      }
+    });
+  }
+
+  static List<SourceTag>? _cachedTags(String id, {Duration maxAge = const Duration(days: 3)}) {
+    final e = KV.get<Map>('tags.$id');
+    if (e == null) return null;
+    final date = DateTime.fromMillisecondsSinceEpoch(e['d'] as int);
+    if (DateTime.now().difference(date) > maxAge) return null;
+    final list = [for (final t in (e['t'] as List)) SourceTag.fromJson(t as Map)];
+    return list.isEmpty ? null : list;
+  }
+
+  static void _cacheTags(String id, List<SourceTag> t) => KV.set('tags.$id', {
+    'd': DateTime.now().millisecondsSinceEpoch,
+    't': [for (final x in t) x.toJson()],
+  });
+
+  static Future<(List<SourceTag>?, String?)> _fetchTags(SourceID id, bool force) async {
+    final src = SourceRegistry.source(id);
+    if (src is! TagBrowsable) return (<SourceTag>[], null);
+    if (!force) {
+      final c = _cachedTags(id);
+      if (c != null) return (c, null);
+    }
+    try {
+      final t = await withTimeout(12, () => (src as TagBrowsable).fetchTags());
+      if (t.isEmpty) throw SourceError.parse('genre list');
+      _cacheTags(id, t);
+      return (t, null);
+    } catch (e) {
+      final stale = _cachedTags(id, maxAge: const Duration(days: 36500));
+      if (stale != null) return (stale, null);
+      return (null, describe(e));
+    }
+  }
+
+  static Future<List<SourceTag>?> fetchMalGenres([bool force = false]) async {
+    if (!force) {
+      final c = _cachedTags('mal');
+      if (c != null) return c;
+    }
+    try {
+      final g = await withTimeout(12, MyAnimeList.genres);
+      _cacheTags('mal', g);
+      return g;
+    } catch (_) {
+      return _cachedTags('mal', maxAge: const Duration(days: 36500));
+    }
+  }
+
+  // ---- Filtering ----
+
+  bool get _needTags => include.isNotEmpty || exclude.isNotEmpty;
+  bool get _needLevel => effectiveRatings.length < ContentRating.values.length;
+  bool get _needLanguage => languages.length < OriginalLanguage.values.length;
+
+  List<Shown> get visible {
+    final out = <Shown>[];
+    for (final r in _found) {
+      final a = _assess(r);
+      if (a.$1 == _Verdict.show) out.add(Shown(r, a.$2, a.$3));
+    }
+    return out;
+  }
+
+  int get checkingCount => _found.where((r) => _assess(r).$1 == _Verdict.checking).length;
+
+  (_Verdict, ContentRating?, List<String>) _assess(SearchResult r) {
+    final tagSet = <String>{}, guaranteed = <String>{};
+    var haveTags = false;
+    OriginalLanguage? lang;
+    ContentRating? mdLevel, siteLevel;
+    for (final l in r.links) {
+      final t = _listedTags[l.id];
+      if (t != null) {
+        tagSet.addAll(t);
+        haveTags = true;
+      }
+      guaranteed.addAll(_serverTags[l.id] ?? const {});
+      lang ??= OriginalLanguage.fromCode(l.originalLanguage);
+      final c = ContentRating.parse(l.contentRating);
+      if (c != null) {
+        if (l.source == 'mangadex') {
+          mdLevel = c;
+        } else {
+          siteLevel = siteLevel == null ? c : ContentRating.max(siteLevel, c);
+        }
+      }
+    }
+    final mdLinks = r.links.where((l) => l.source == 'mangadex').toList();
+    final hasMangaDex = mdLinks.isNotEmpty;
+
+    // "Has chapters": a title only MangaDex carries must have readable chapters there.
+    if (hasChaptersOnly && mdLinks.length == r.links.length) {
+      final id = mdLinks.first.ref;
+      if (!_mdChecked.contains(id)) return (_Verdict.checking, null, const []);
+      if (!_mdReadable.contains(id)) return (_Verdict.hide, null, const []);
+    }
+
+    final titles = r.allTitles;
+    final facts = FactsStore.instance.facts(titles);
+    final pending = facts == null && FactsStore.instance.isPending(titles);
+    if (facts != null && facts.found) {
+      tagSet.addAll(facts.tags);
+      haveTags = true;
+      lang ??= facts.language;
+      final c = facts.level;
+      if (c != null) {
+        if (facts.fromMangaDex) {
+          mdLevel ??= c;
+        } else {
+          siteLevel = siteLevel == null ? c : ContentRating.max(siteLevel, c);
+        }
+      }
+    }
+    if (lang == null && haveTags) lang = OriginalLanguage.fromTagKeys(tagSet);
+
+    // MangaDex's rating always wins. Genres only decide when MangaDex has no entry.
+    final ContentRating level;
+    var guessed = false;
+    if (mdLevel != null) {
+      level = mdLevel;
+    } else {
+      level = ContentRating.max(siteLevel ?? ContentRating.safe, ContentRating.fromTagKeys(tagSet));
+      guessed = true;
+    }
+
+    final doubts = <String>[];
+    if (_needTags) {
+      if (haveTags) {
+        if (tagSet.any(exclude.contains)) return (_Verdict.hide, level, const []);
+        final all = tagSet.union(guaranteed);
+        if (!include.every(all.contains)) return (_Verdict.hide, level, const []);
+      } else {
+        doubts.add(
+          "Tags unknown: its sites don't list genres, and it wasn't found on MangaDex or MyAnimeList, so your tag filters couldn't be checked.",
+        );
+      }
+    }
+    if (_needLevel && !effectiveRatings.contains(level)) return (_Verdict.hide, level, const []);
+    if (_needLanguage) {
+      if (lang != null) {
+        if (!languages.contains(lang)) return (_Verdict.hide, level, const []);
+      } else {
+        doubts.add("Original language unknown, so the language filter couldn't be checked.");
+      }
+    }
+    if (guessed && !hasMangaDex && (facts == null || !facts.fromMangaDex)) {
+      if (pending && _needLevel) return (_Verdict.checking, level, const []);
+      doubts.add(
+        haveTags || siteLevel != null
+            ? 'Content level ${level.label} is a guess from site genres: not found on MangaDex.'
+            : 'Content level unknown: not found on MangaDex and its sites list no genres.',
+      );
+    }
+    if (doubts.isNotEmpty && pending && (_needTags || _needLanguage)) return (_Verdict.checking, level, const []);
+    return (_Verdict.show, level, doubts);
+  }
+
+  // ---- Browsing ----
+
+  Future<void> reload(List<SourceID> sources, Set<ContentRating> allowed) async {
+    final gen = ++_generation;
+    _sources = sources;
+    _allowed = allowed;
+    _found.clear();
+    _listedTags.clear();
+    _serverTags.clear();
+    _mdChecked.clear();
+    _mdReadable.clear();
+    waitingOn = {};
+    FactsStore.instance.clearQueue();
+    rated = [];
+    failures = {};
+    skipped = {};
+    _plans = {};
+    _pages = {};
+    _seen = {};
+    _exhausted = {};
+    _malPage = 0;
+    ratingError = null;
+    ignoredForRating = [];
+    loading = false;
+    loadedOnce = true;
+    notifyListeners();
+
+    if (_needTags && _tagTask != null) {
+      loading = true;
+      notifyListeners();
+      await _tagTask;
+      if (gen != _generation) return;
+      loading = false;
+    }
+
+    if (sort == BrowseSort.rating) {
+      final malKeys = {for (final g in malGenres) g.key};
+      ignoredForRating = [for (final k in include.union(exclude)) if (!malKeys.contains(k)) nameOf(k)]..sort();
+      hasMore = true;
+    } else {
+      for (final id in sources) {
+        final src = SourceRegistry.source(id);
+        if (src is! TagBrowsable) continue;
+        final catalog = catalogs[id] ?? (_needTags ? null : <SourceTag>[]);
+        if (catalog == null) {
+          skipped[id] = "Its tag list didn't load.";
+          continue;
+        }
+        final caps = (src as TagBrowsable).tagCapabilities;
+        final byKey = <String, SourceTag>{};
+        for (final t in catalog) {
+          byKey.putIfAbsent(t.key, () => t);
+        }
+        String? skip;
+        var inc = <SourceTag>[];
+        for (final k in (include.toList()..sort())) {
+          final t = byKey[k];
+          if (t == null) {
+            skip = 'No ${nameOf(k)} tag on this site.';
+            break;
+          }
+          inc.add(t);
+        }
+        if (skip != null) {
+          skipped[id] = skip;
+          continue;
+        }
+        if (caps.include == IncludeMode.single && inc.length > 1) inc = [inc.first];
+        final exc = caps.exclude ? [for (final k in (exclude.toList()..sort())) ?byKey[k]] : <SourceTag>[];
+        _plans[id] = (inc, exc);
+      }
+      hasMore = _plans.isNotEmpty;
+    }
+    await loadMore();
+  }
+
+  Future<void> loadMore() async {
+    if (loading || !hasMore) return;
+    loading = true;
+    notifyListeners();
+    final gen = _generation;
+    if (sort == BrowseSort.rating) {
+      await _loadRated(gen);
+    } else {
+      await _loadSources(gen);
+    }
+    if (gen == _generation) {
+      loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _loadSources(int gen) async {
+    final active = _sources.where((id) => _plans.containsKey(id) && !_exhausted.contains(id)).toList();
+    final ratingNames = [for (final r in (effectiveRatings.toList()..sort((a, b) => a.index - b.index))) r.name];
+    final languageCodes = _needLanguage && !languages.contains(OriginalLanguage.other)
+        ? [for (final l in languages) ...l.mangaDexCodes]
+        : <String>[];
+    waitingOn.addAll(active);
+    notifyListeners();
+    await Future.wait(
+      active.map((id) async {
+        final plan = _plans[id]!;
+        final page = (_pages[id] ?? 0) + 1;
+        final src = SourceRegistry.source(id)!;
+        List<BrowseHit>? hits;
+        String? error;
+        try {
+          hits = await SourceStats.instance.timed(
+            id,
+            () => withTimeout(
+              12,
+              () => (src as TagBrowsable).browse(
+                include: plan.$1,
+                exclude: plan.$2,
+                sort: sort,
+                page: page,
+                ratings: ratingNames,
+                languages: languageCodes,
+              ),
+            ),
+          );
+        } catch (e) {
+          error = describe(e);
+        }
+        if (gen != _generation) return;
+        waitingOn.remove(id);
+        if (hits == null) {
+          failures[id] = error ?? 'Failed';
+          _exhausted.add(id);
+          notifyListeners();
+          return;
+        }
+        _pages[id] = page;
+        final seenHere = _seen.putIfAbsent(id, () => {});
+        final fresh = hits.where((h) => seenHere.add(h.manga.ref)).toList();
+        if (fresh.isEmpty) {
+          _exhausted.add(id);
+          notifyListeners();
+          return;
+        }
+        final required = {for (final t in plan.$1) t.key};
+        for (final h in fresh) {
+          if (h.tagNames != null) _listedTags[h.manga.id] = {for (final n in h.tagNames!) TagMerger.key(n)};
+          _serverTags[h.manga.id] = required;
+          ChapterService.add(h.manga, _found);
+        }
+        if (id == 'mangadex' && hasChaptersOnly) _checkReadable([for (final h in fresh) h.manga.ref], gen);
+        _lookUpUnknowns();
+        notifyListeners();
+      }),
+    );
+    if (gen != _generation) return;
+    hasMore = _sources.any((id) => _plans.containsKey(id) && !_exhausted.contains(id));
+  }
+
+  Future<void> _checkReadable(List<String> ids, int gen) async {
+    try {
+      final ok = await MangaDexSource.readableIds(ids);
+      if (gen != _generation) return;
+      _mdReadable.addAll(ok);
+    } catch (_) {
+      // Can't check right now: show them rather than hide everything.
+      if (gen != _generation) return;
+      _mdReadable.addAll(ids);
+    }
+    _mdChecked.addAll(ids);
+    notifyListeners();
+  }
+
+  /// Looks up every title that has no MangaDex copy, for its rating, tags and language.
+  void _lookUpUnknowns() {
+    for (final r in _found) {
+      if (!r.links.any((l) => l.source == 'mangadex')) FactsStore.instance.want(r.allTitles);
+    }
+  }
+
+  Future<void> _loadRated(int gen) async {
+    final byKey = {for (final g in malGenres) g.key: g.value};
+    try {
+      final (items, next) = await withTimeout(
+        15,
+        () => MyAnimeList.topRated(
+          include: [for (final k in include) ?byKey[k]],
+          exclude: [for (final k in exclude) ?byKey[k]],
+          page: _malPage + 1,
+          sfw: !effectiveRatings.contains(ContentRating.erotica) && !effectiveRatings.contains(ContentRating.pornographic),
+        ),
+      );
+      if (gen != _generation) return;
+      _malPage++;
+      final known = {for (final m in rated) m.malId};
+      rated = [
+        ...rated,
+        for (final m in items)
+          if (!known.contains(m.malId) &&
+              (OriginalLanguage.fromMalType(m.type) == null || languages.contains(OriginalLanguage.fromMalType(m.type))))
+            m,
+      ];
+      MalRatings.instance.remember(items);
+      hasMore = next;
+    } catch (e) {
+      if (gen != _generation) return;
+      ratingError = describe(e);
+      hasMore = false;
+    }
+  }
+
+  /// Finds a MyAnimeList title on the enabled sites; returns its merged links, if any site has it.
+  Future<List<SourceManga>?> findOnSources(RatedManga m) async {
+    final queries = [m.title, if (m.englishTitle != null && m.englishTitle != m.title) m.englishTitle!];
+    for (final q in queries) {
+      final found = <SearchResult>[];
+      final results = await Future.wait(_sources.map((id) => ChapterService.searchOne(id, q)));
+      for (final r in results) {
+        for (final x in r.$2) {
+          ChapterService.add(x, found);
+        }
+      }
+      final hit = found.where((r) => TitleMatcher.matches(r.allTitles, m.allTitles)).firstOrNull;
+      if (hit != null) return hit.links;
+    }
+    return null;
+  }
+
+  // ---- Presets ----
+
+  List<Preset> presets = [];
+
+  void savePreset(String name) {
+    final n = name.trim();
+    if (n.isEmpty) return;
+    final p = Preset(
+      id: '${DateTime.now().microsecondsSinceEpoch}',
+      name: n,
+      include: include.toList()..sort(),
+      exclude: exclude.toList()..sort(),
+      ratings: [for (final r in ratings) r.name]..sort(),
+      languages: [for (final l in languages) l.name]..sort(),
+      sort: sort.name,
+    );
+    final i = presets.indexWhere((x) => x.name.toLowerCase() == n.toLowerCase());
+    if (i >= 0) {
+      presets[i] = Preset(
+        id: presets[i].id,
+        name: n,
+        include: p.include,
+        exclude: p.exclude,
+        ratings: p.ratings,
+        languages: p.languages,
+        sort: p.sort,
+      );
+    } else {
+      presets.add(p);
+    }
+    _savePresets();
+  }
+
+  void apply(Preset p) {
+    include = p.include.toSet();
+    exclude = p.exclude.toSet();
+    final r = {for (final x in p.ratings) ?ContentRating.parse(x)};
+    if (r.isNotEmpty) ratings = r;
+    final l = {for (final x in p.languages) ?OriginalLanguage.parse(x)};
+    languages = l.isEmpty ? OriginalLanguage.values.toSet() : l;
+    sort = BrowseSort.values.where((s) => s.name == p.sort).firstOrNull ?? sort;
+    _saveFilters();
+  }
+
+  void renamePreset(Preset p, String name) {
+    if (name.trim().isEmpty) return;
+    p.name = name.trim();
+    _savePresets();
+  }
+
+  void deletePreset(Preset p) {
+    presets.remove(p);
+    _savePresets();
+  }
+
+  void movePreset(int from, int to) {
+    final p = presets.removeAt(from);
+    presets.insert(to.clamp(0, presets.length), p);
+    _savePresets();
+  }
+
+  bool isCurrent(Preset p) =>
+      setEquals(p.include.toSet(), include) &&
+      setEquals(p.exclude.toSet(), exclude) &&
+      p.sort == sort.name &&
+      setEquals(p.ratings.toSet(), {for (final r in ratings) r.name}) &&
+      setEquals(
+        (p.languages.isEmpty ? [for (final l in OriginalLanguage.values) l.name] : p.languages).toSet(),
+        {for (final l in languages) l.name},
+      );
+
+  void _savePresets() {
+    KV.set('discover.presets', jsonDecode(jsonEncode([for (final p in presets) p.toJson()])));
+    notifyListeners();
+  }
+
+  /// Rereads presets and filters from storage (after a backup import).
+  void reloadSaved() {
+    _loadFilters();
+    _loadPresets();
+    notifyListeners();
+  }
+
+  void _loadPresets() {
+    presets = [for (final p in (KV.get<List>('discover.presets') ?? [])) Preset.fromJson(p as Map)];
+  }
+
+  void _saveFilters() {
+    KV.set('discover.filters', {
+      'include': include.toList(),
+      'exclude': exclude.toList(),
+      'sort': sort.name,
+      'ratings': [for (final r in ratings) r.name],
+      'languages': [for (final l in languages) l.name],
+    });
+    notifyListeners();
+  }
+
+  void _loadFilters() {
+    final f = KV.get<Map>('discover.filters');
+    if (f == null) return;
+    include = {for (final v in (f['include'] as List? ?? [])) '$v'};
+    exclude = {for (final v in (f['exclude'] as List? ?? [])) '$v'};
+    sort = BrowseSort.values.where((s) => s.name == f['sort']).firstOrNull ?? sort;
+    final r = {for (final v in (f['ratings'] as List? ?? [])) ?ContentRating.parse('$v')};
+    if (r.isNotEmpty) ratings = r;
+    final l = {for (final v in (f['languages'] as List? ?? [])) ?OriginalLanguage.parse('$v')};
+    if (l.isNotEmpty) languages = l;
+  }
+}

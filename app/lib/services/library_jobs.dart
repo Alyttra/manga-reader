@@ -1,0 +1,393 @@
+// Background work for saved titles: checking for new chapters, filling in genres,
+// downloading chapters, and listing an author's works.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../core/http.dart';
+import '../models/models.dart';
+import '../sources/mangadex.dart';
+import '../sources/source.dart';
+import 'chapter_service.dart';
+import 'library_store.dart';
+import 'mal.dart';
+import 'source_quality.dart';
+import 'tags.dart';
+
+/// Checks saved titles for new chapters and fills in missing genres.
+class LibraryUpdater extends ChangeNotifier {
+  LibraryUpdater._();
+  static final instance = LibraryUpdater._();
+
+  LibraryStore get _store => LibraryStore.instance;
+
+  bool checking = false;
+  int done = 0, total = 0, failed = 0;
+  bool fillingGenres = false;
+
+  List<String> get readingIds => [
+    for (final s in _store.library)
+      if (s.readStatus == ReadStatus.reading) s.id,
+  ];
+
+  /// Checks for new chapters. [ids] null means every saved title.
+  Future<void> check([List<String>? ids]) async {
+    if (checking) return;
+    final targets = [for (final id in (ids ?? [for (final s in _store.library) s.id])) ?_store.series[id]];
+    checking = true;
+    done = 0;
+    failed = 0;
+    total = targets.length;
+    notifyListeners();
+    final enabled = _store.settings.enabledOrder;
+    // Four titles at a time so sites aren't flooded.
+    for (var start = 0; start < targets.length; start += 4) {
+      final chunk = targets.sublist(start, (start + 4).clamp(0, targets.length));
+      await Future.wait(
+        chunk.map((s) async {
+          final (lists, _) = await ChapterService.fetchChapters(s, enabled);
+          final order = _store.sourceOrder(s);
+          final merged = SourceQuality.instance.apply(s, ChapterService.merge(lists, order, s.chapterOverrides), order);
+          if (merged.isEmpty) {
+            failed++;
+          } else {
+            await ChapterCache.write(s.id, lists);
+            _store.ingest(merged, s.id);
+          }
+        }),
+      );
+      done += chunk.length;
+      notifyListeners();
+    }
+    _store.lastUpdateCheck = DateTime.now();
+    _store.changed();
+    checking = false;
+    notifyListeners();
+    await fillGenres();
+  }
+
+  /// Checks Reading titles when the last check is older than [maxAge].
+  Future<void> checkIfStale({Duration maxAge = const Duration(minutes: 30)}) async {
+    final last = _store.lastUpdateCheck;
+    if (last != null && DateTime.now().difference(last) < maxAge) return;
+    final ids = readingIds;
+    if (ids.isEmpty) {
+      await fillGenres();
+    } else {
+      await check(ids);
+    }
+  }
+
+  /// Looks up genres for saved titles that have none, one at a time.
+  Future<void> fillGenres() async {
+    if (fillingGenres) return;
+    final weekAgo = DateTime.now().subtract(const Duration(days: 7));
+    final targets = _store.library
+        .where((s) => s.genres.isEmpty && (s.genresChecked ?? DateTime(1970)).isBefore(weekAgo))
+        .toList();
+    if (targets.isEmpty) return;
+    fillingGenres = true;
+    notifyListeners();
+    for (final s in targets) {
+      await fillGenresFor(s.id);
+    }
+    fillingGenres = false;
+    notifyListeners();
+  }
+
+  Future<void> fillGenresFor(String id) async {
+    final s = _store.series[id];
+    if (s == null || s.genres.isNotEmpty) return;
+    final enabled = _store.settings.enabledOrder;
+    final found = await GenreLookup.genres(s, _store.sourceOrder(s).where(enabled.contains).toList());
+    _store.mutate(id, (s) {
+      s.genres = found;
+      s.genresChecked = DateTime.now();
+    });
+  }
+}
+
+class GenreLookup {
+  /// Asks each linked site in order, then MyAnimeList by title.
+  static Future<List<String>> genres(Series s, List<SourceID> order) async {
+    int rank(SourceManga m) {
+      final i = order.indexOf(m.source);
+      return i < 0 ? 999 : i;
+    }
+
+    final links = [...s.links]..sort((a, b) => rank(a).compareTo(rank(b)));
+    for (final link in links.where((l) => order.contains(l.source))) {
+      try {
+        final g = await withTimeout(15, () => fromSource(link));
+        if (g.isNotEmpty) return g;
+      } catch (_) {}
+    }
+    try {
+      await JikanPacer.slot();
+      final items = await withTimeout(12, () => MyAnimeList.search(s.title));
+      final m = MyAnimeList.best(items, [s.title, ...s.altTitles]);
+      if (m != null) return _clean(m.genreNames);
+    } catch (_) {}
+    return [];
+  }
+
+  static const _selectors = [
+    '.genres-content a', '.wp-manga-tags-list a', // Madara
+    '.mgen a', '.seriestugenre a', '.genxed a', // MangaThemesia
+    '.detail-info-right-tag-list a', // MangaFox
+    'li.genres a', '.genres-wrap a',
+    '.variations-tableInfo td a[href*="genre"]', // Manganato family
+    'ul.flex li a[href*="included_tag"]', // WeebCentral
+  ];
+
+  static Future<List<String>> fromSource(SourceManga m) async {
+    if (m.source == 'mangadex') return MangaDexSource.genresOf(m.ref);
+    final src = SourceRegistry.source(m.source);
+    final url = src?.pageUrl(m);
+    if (url == null) return [];
+    final doc = await Http.document(url);
+    for (final sel in _selectors) {
+      final names = _clean([for (final a in doc.querySelectorAll(sel)) Soup.text(a)]);
+      // A long list is a site-wide genre menu, not this title's genres.
+      if (names.isNotEmpty && names.length <= 30) return names;
+    }
+    return [];
+  }
+
+  static List<String> _clean(List<String> names) {
+    final seen = <String>{};
+    return [
+      for (final n in names)
+        if (TagParse.cleanName(n.replaceAll(RegExp(r'^[\s,]+|[\s,]+$'), '')) case final c
+            when c.isNotEmpty && c.length < 40 && seen.add(TagMerger.key(c)))
+          c,
+    ];
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+class DownloadJob {
+  DownloadJob(this.seriesId, this.seriesTitle, this.chapter);
+  final String seriesId;
+  final String seriesTitle;
+  final MergedChapter chapter;
+  int done = 0, total = 0;
+  String? error;
+  String get id => '$seriesId|${chapter.key}';
+  double get progress => total == 0 ? 0 : done / total;
+}
+
+/// Saves chapters for offline reading in Documents/Downloads (the same layout the Swift app
+/// used, so its downloads carry over).
+class DownloadManager extends ChangeNotifier {
+  DownloadManager._();
+  static final instance = DownloadManager._();
+
+  final List<DownloadJob> queue = [];
+
+  /// seriesId -> downloaded chapter keys
+  final Map<String, Set<String>> downloaded = {};
+  final Map<String, String> titles = {};
+  bool _running = false;
+  late Directory _root;
+
+  Future<void> init() async {
+    final docs = await getApplicationDocumentsDirectory();
+    _root = Directory('${docs.path}/Downloads');
+    await _root.create(recursive: true);
+    await for (final dir in _root.list()) {
+      if (dir is! Directory) continue;
+      try {
+        final meta = jsonDecode(await File('${dir.path}/series.json').readAsString()) as Map;
+        final id = meta['id'] as String;
+        titles[id] = (meta['title'] as String?) ?? id;
+        final keys = <String>{};
+        await for (final ch in dir.list()) {
+          final done = File('${ch.path}/.complete');
+          if (ch is Directory && await done.exists()) keys.add((await done.readAsString()).trim());
+        }
+        downloaded[id] = keys;
+      } catch (_) {}
+    }
+    notifyListeners();
+  }
+
+  static String _safe(String s) => s.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+  Directory _dir(String seriesId, String key) => Directory('${_root.path}/${_safe(seriesId)}/${_safe(key)}');
+
+  bool isDownloaded(String seriesId, String key) => downloaded[seriesId]?.contains(key) ?? false;
+  DownloadJob? job(String seriesId, String key) =>
+      queue.where((j) => j.seriesId == seriesId && j.chapter.key == key).firstOrNull;
+  List<DownloadJob> jobsFor(String seriesId) => queue.where((j) => j.seriesId == seriesId).toList();
+
+  Future<List<PageRef>?> localPages(String seriesId, String key) async {
+    if (!isDownloaded(seriesId, key)) return null;
+    final d = _dir(seriesId, key);
+    try {
+      final files = [
+        await for (final f in d.list())
+          if (f is File && !f.uri.pathSegments.last.startsWith('.')) f.path,
+      ]..sort();
+      return files.isEmpty ? null : [for (final f in files) PageRef(f)];
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void enqueue(Series s, List<MergedChapter> chapters) {
+    for (final c in chapters) {
+      if (!isDownloaded(s.id, c.key) && job(s.id, c.key) == null) queue.add(DownloadJob(s.id, s.title, c));
+    }
+    titles[s.id] = s.title;
+    notifyListeners();
+    _runIfNeeded();
+  }
+
+  void retry(DownloadJob j) {
+    j.error = null;
+    notifyListeners();
+    _runIfNeeded();
+  }
+
+  void retryAll(String seriesId) {
+    for (final j in queue.where((j) => j.seriesId == seriesId)) {
+      j.error = null;
+    }
+    notifyListeners();
+    _runIfNeeded();
+  }
+
+  void cancel(DownloadJob j) {
+    queue.remove(j);
+    notifyListeners();
+  }
+
+  void cancelAll(String seriesId) {
+    queue.removeWhere((j) => j.seriesId == seriesId);
+    notifyListeners();
+  }
+
+  Future<void> delete(String seriesId, String key) async {
+    try {
+      await _dir(seriesId, key).delete(recursive: true);
+    } catch (_) {}
+    downloaded[seriesId]?.remove(key);
+    notifyListeners();
+  }
+
+  Future<void> deleteAll(String seriesId) async {
+    try {
+      await Directory('${_root.path}/${_safe(seriesId)}').delete(recursive: true);
+    } catch (_) {}
+    downloaded.remove(seriesId);
+    titles.remove(seriesId);
+    notifyListeners();
+  }
+
+  void _runIfNeeded() {
+    if (_running) return;
+    _running = true;
+    _loop();
+  }
+
+  Future<void> _loop() async {
+    while (true) {
+      final j = queue.where((j) => j.error == null).firstOrNull;
+      if (j == null) break;
+      try {
+        await _perform(j);
+        queue.remove(j);
+      } catch (e) {
+        j.error = describe(e);
+      }
+      notifyListeners();
+    }
+    _running = false;
+  }
+
+  Future<void> _perform(DownloadJob j) async {
+    final (_, pages) = await ChapterService.pages(j.chapter);
+    final target = _dir(j.seriesId, j.chapter.key);
+    await target.create(recursive: true);
+    await File('${target.parent.path}/series.json').writeAsString(jsonEncode({'id': j.seriesId, 'title': j.seriesTitle}));
+    j.total = pages.length;
+    notifyListeners();
+    for (var i = 0; i < pages.length; i++) {
+      if (!queue.contains(j)) return; // cancelled
+      final page = pages[i];
+      List<int>? bytes;
+      Object? lastError;
+      for (var attempt = 0; attempt < 3 && bytes == null; attempt++) {
+        try {
+          bytes = (await Http.send(Uri.parse(page.url), headers: page.headers)).bodyBytes;
+        } catch (e) {
+          lastError = e;
+          await Future.delayed(Duration(seconds: attempt + 1));
+        }
+      }
+      if (bytes == null) throw lastError ?? SourceError('An image could not be read.');
+      final path = Uri.parse(page.url).path.toLowerCase();
+      final dot = path.lastIndexOf('.');
+      final ext = dot >= 0 && const ['jpg', 'jpeg', 'png', 'webp', 'gif'].contains(path.substring(dot + 1))
+          ? path.substring(dot + 1)
+          : 'jpg';
+      await File('${target.path}/${(i + 1).toString().padLeft(4, '0')}.$ext').writeAsBytes(bytes);
+      j.done = i + 1;
+      notifyListeners();
+    }
+    await File('${target.path}/.complete').writeAsString(j.chapter.key);
+    (downloaded[j.seriesId] ??= {}).add(j.chapter.key);
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+/// Everything by one author: works from the enabled sites (merged per title) plus MyAnimeList's
+/// list, so works your sites don't carry still show up.
+class AuthorWorksModel extends ChangeNotifier {
+  AuthorWorksModel(this.name);
+  final String name;
+  final List<SearchResult> results = [];
+  List<RatedManga> malOnly = [];
+  final Map<SourceID, String> failures = {};
+  bool loading = false;
+  List<RatedManga> _malWorks = [];
+
+  Future<void> load(List<SourceID> sources) async {
+    if (loading) return;
+    loading = true;
+    notifyListeners();
+    final ids = sources.where((id) => SourceRegistry.source(id) is AuthorSearchable).toList();
+    await Future.wait([
+      for (final id in ids)
+        withTimeout(15, () => (SourceRegistry.source(id) as AuthorSearchable).worksByAuthor(name)).then(
+          (list) {
+            for (final m in list) {
+              ChapterService.add(m, results);
+            }
+            _updateMalOnly();
+          },
+          onError: (Object e) {
+            failures[id] = describe(e);
+            notifyListeners();
+          },
+        ),
+      withTimeout(15, () => MyAnimeList.worksByPerson(name)).then((w) {
+        _malWorks = w;
+        _updateMalOnly();
+      }, onError: (_) {}),
+    ]);
+    loading = false;
+    notifyListeners();
+  }
+
+  void _updateMalOnly() {
+    malOnly = _malWorks.where((m) => !results.any((r) => TitleMatcher.matches(r.allTitles, m.allTitles))).toList();
+    notifyListeners();
+  }
+}

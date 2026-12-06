@@ -62,6 +62,9 @@ class ImageStore {
 
   /// Path of the file for [url] on disk, downloading it first if needed.
   Future<String> file(String url, {Map<String, String>? headers}) {
+    // Downloaded chapters are already on disk.
+    if (url.startsWith('/')) return Future.value(url);
+    if (url.startsWith('file://')) return Future.value(Uri.parse(url).toFilePath());
     return _inFlight.putIfAbsent(url, () async {
       try {
         final path = '${(await _cacheDir()).path}/${_key(url)}';
@@ -87,6 +90,17 @@ class ImageStore {
   /// Starts downloading without waiting (used for preloading).
   void prefetch(String url, {Map<String, String>? headers}) {
     file(url, headers: headers).ignore();
+  }
+
+  /// Bytes the page cache uses on disk.
+  Future<int> diskUsage() async {
+    var total = 0;
+    try {
+      await for (final f in (await _cacheDir()).list()) {
+        if (f is File) total += await f.length();
+      }
+    } catch (_) {}
+    return total;
   }
 
   Future<void> clear() async {

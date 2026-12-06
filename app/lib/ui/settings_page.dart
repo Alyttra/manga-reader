@@ -1,0 +1,521 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+
+import '../core/http.dart';
+import '../core/image_store.dart';
+import '../models/models.dart';
+import '../services/chapter_service.dart';
+import '../services/library_jobs.dart';
+import '../services/library_store.dart';
+import '../sources/source.dart';
+import 'settings/backup_page.dart';
+import 'widgets.dart';
+
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  final store = LibraryStore.instance;
+  int? _cacheBytes;
+  String _version = '';
+
+  static const _languages = [
+    ('en', 'English'), ('es-la', 'Spanish (LatAm)'), ('es', 'Spanish'), ('pt-br', 'Portuguese (BR)'), ('fr', 'French'),
+    ('de', 'German'), ('it', 'Italian'), ('ru', 'Russian'), ('id', 'Indonesian'), ('vi', 'Vietnamese'),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    ImageStore.instance.diskUsage().then((b) => mounted ? setState(() => _cacheBytes = b) : null);
+    PackageInfo.fromPlatform().then((p) => mounted ? setState(() => _version = '${p.version} (${p.buildNumber})') : null);
+  }
+
+  void _set(void Function(AppSettings s) change) {
+    change(store.settings);
+    store.settingsChanged();
+  }
+
+  static String _bytes(int b) {
+    if (b < 1 << 20) return '${(b / 1024).toStringAsFixed(0)} KB';
+    if (b < 1 << 30) return '${(b / (1 << 20)).toStringAsFixed(0)} MB';
+    return '${(b / (1 << 30)).toStringAsFixed(1)} GB';
+  }
+
+  Widget _section(String title) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+    child: Text(title, style: TextStyle(fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.primary)),
+  );
+
+  Widget _footer(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+    child: Text(text, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.outline)),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final st = store.settings;
+        return Scaffold(
+          appBar: AppBar(title: const Text('Settings')),
+          body: ListView(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.public),
+                title: const Text('Sources'),
+                trailing: Text('${st.enabledOrder.length} of ${SourceRegistry.all.length} on'),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SourcesPage())),
+              ),
+              _footer('Turn sites on or off, set which one wins, and test which ones work.'),
+              _section('Language and content'),
+              ListTile(
+                title: const Text('Chapter language (MangaDex)'),
+                trailing: DropdownButton<String>(
+                  value: st.language,
+                  underline: const SizedBox.shrink(),
+                  items: [for (final l in _languages) DropdownMenuItem(value: l.$1, child: Text(l.$2))],
+                  onChanged: (v) => _set((s) => s.language = v ?? s.language),
+                ),
+              ),
+              SwitchListTile(title: const Text('Show ecchi titles'), value: st.showSuggestive, onChanged: (v) => _set((s) => s.showSuggestive = v)),
+              SwitchListTile(title: const Text('Show mature titles'), value: st.showErotica, onChanged: (v) => _set((s) => s.showErotica = v)),
+              SwitchListTile(title: const Text('Show R18 titles'), value: st.showPornographic, onChanged: (v) => _set((s) => s.showPornographic = v)),
+              SwitchListTile(
+                title: const Text('Data saver (smaller MangaDex images)'),
+                value: st.dataSaver,
+                onChanged: (v) => _set((s) => s.dataSaver = v),
+              ),
+              _section('Reading'),
+              ListTile(
+                title: const Text('Swipe direction (all swiped titles)'),
+                trailing: SegmentedButton<PageDirection>(
+                  segments: [for (final d in PageDirection.values) ButtonSegment(value: d, label: Text(d.label))],
+                  selected: {st.pageDirection},
+                  onSelectionChanged: (v) => _set((s) => s.pageDirection = v.first),
+                ),
+              ),
+              ListTile(
+                title: Text('Vertical scroll page width: ${(st.stripWidth * 100).round()}%'),
+                subtitle: Slider(
+                  value: st.stripWidth,
+                  min: 0.4,
+                  max: 1.0,
+                  divisions: 12,
+                  onChanged: (v) => _set((s) => s.stripWidth = v),
+                ),
+              ),
+              ListTile(
+                title: Text('Preload ${st.preloadPages} pages ahead'),
+                trailing: _stepper(st.preloadPages, 2, 30, (v) => _set((s) => s.preloadPages = v)),
+              ),
+              SwitchListTile(
+                title: const Text('Preload the next chapter'),
+                value: st.preloadNextChapter,
+                onChanged: (v) => _set((s) => s.preloadNextChapter = v),
+              ),
+              ListTile(
+                title: Text(st.downloadAhead == 0 ? 'Download ahead: off' : 'Download ${st.downloadAhead} chapters ahead'),
+                trailing: _stepper(st.downloadAhead, 0, 10, (v) => _set((s) => s.downloadAhead = v)),
+              ),
+              _footer(
+                'Each title remembers scroll or swipe on its own. Manhwa, manhua and webtoons start in vertical scroll; manga start in swipe. Press and hold while reading to show the controls.',
+              ),
+              _section('Storage'),
+              ListTile(title: const Text('Page cache'), trailing: Text(_cacheBytes == null ? '…' : _bytes(_cacheBytes!))),
+              ListTile(
+                title: const Text('Clear page cache', style: TextStyle(color: Colors.red)),
+                onTap: () async {
+                  await ImageStore.instance.clear();
+                  final b = await ImageStore.instance.diskUsage();
+                  if (mounted) setState(() => _cacheBytes = b);
+                },
+              ),
+              ListTile(
+                title: const Text('Downloads'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DownloadsPage())),
+              ),
+              _footer('Downloaded chapters are separate and are kept until you delete them in Downloads.'),
+              _section('Backup'),
+              ListTile(
+                title: const Text('Backup and restore'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupPage())),
+              ),
+              _footer('Your library, progress, folders and settings, saved to a file. A copy is also made automatically every day.'),
+              _section('About'),
+              ListTile(title: const Text('Version'), trailing: Text(_version)),
+              ListTile(title: const Text('Saved manga'), trailing: Text('${store.library.length}')),
+              const SizedBox(height: 40),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _stepper(int value, int min, int max, ValueChanged<int> onChanged) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      IconButton(icon: const Icon(Icons.remove), onPressed: value > min ? () => onChanged(value - 1) : null),
+      IconButton(icon: const Icon(Icons.add), onPressed: value < max ? () => onChanged(value + 1) : null),
+    ],
+  );
+}
+
+/// Turn sites on and off, drag to set priority, test them, fix addresses, unlock browser checks.
+class SourcesPage extends StatefulWidget {
+  const SourcesPage({super.key});
+  @override
+  State<SourcesPage> createState() => _SourcesPageState();
+}
+
+class _SourcesPageState extends State<SourcesPage> {
+  final store = LibraryStore.instance;
+  final Map<SourceID, (bool, String)> _health = {};
+  bool _checking = false;
+  int _checked = 0;
+  SourceID? _capturing;
+
+  Future<void> _checkAll() async {
+    setState(() {
+      _checking = true;
+      _checked = 0;
+      _health.clear();
+    });
+    store.applySettings();
+    final ids = store.settings.enabledOrder;
+    await Future.wait(
+      ids.map((id) async {
+        final src = SourceRegistry.source(id)!;
+        (bool, String) h;
+        try {
+          var r = await withTimeout(20, () => src.search('one piece'));
+          if (r.isEmpty) r = await withTimeout(20, () => src.search('the'));
+          if (r.isEmpty) r = await withTimeout(20, () => src.search('a'));
+          h = r.isEmpty ? (false, 'Site answered, but no titles could be read. Its layout may have changed.') : (true, 'Working (${r.length} results)');
+        } catch (e) {
+          h = (false, describe(e));
+        }
+        if (!mounted) return;
+        setState(() {
+          _health[id] = h;
+          _checked++;
+        });
+      }),
+    );
+    if (mounted) setState(() => _checking = false);
+  }
+
+  /// Runs a search and copies the raw page the site sent, so it can be shared for debugging.
+  Future<void> _capture(SourceID id) async {
+    final src = SourceRegistry.source(id)!;
+    setState(() => _capturing = id);
+    String note;
+    try {
+      final r = await withTimeout(25, () => src.search('one piece'));
+      note = 'results: ${r.length}';
+    } catch (e) {
+      note = 'error: ${describe(e)}';
+    }
+    final page = Http.lastPages[Uri.parse(src.baseUrl).host];
+    final text = '<!-- source: $id\n url: ${page?.$1 ?? src.baseUrl}\n $note -->\n${page?.$2 ?? '(no page was received)'}';
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    setState(() => _capturing = null);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Test page from ${src.name} copied ($note). Paste it to Claude.')));
+  }
+
+  Future<void> _editAddress(SourceID id) async {
+    final src = SourceRegistry.source(id)!;
+    final t = await askText(
+      context,
+      title: 'Site address',
+      initial: src.baseUrl,
+      hint: 'https://example.com',
+      message: "Enter the site's current address. Leave empty to use the built-in one.",
+    );
+    if (t == null) return;
+    var v = t.trim();
+    while (v.endsWith('/')) {
+      v = v.substring(0, v.length - 1);
+    }
+    if (v.isNotEmpty && !v.startsWith('http')) v = 'https://$v';
+    if (v.isEmpty || v == src.defaultBaseUrl) {
+      store.settings.domainOverrides.remove(id);
+    } else {
+      store.settings.domainOverrides[id] = v;
+    }
+    _health.remove(id);
+    store.settingsChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([store, SourceStats.instance]),
+      builder: (context, _) {
+        final st = store.settings;
+        final order = st.fullOrder;
+        final cs = Theme.of(context).colorScheme;
+        return Scaffold(
+          appBar: AppBar(title: const Text('Sources')),
+          body: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: _checking
+                    ? Column(
+                        children: [
+                          Text('Testing sources: $_checked of ${st.enabledOrder.length}'),
+                          const SizedBox(height: 4),
+                          LinearProgressIndicator(value: _checked / (st.enabledOrder.isEmpty ? 1 : st.enabledOrder.length)),
+                        ],
+                      )
+                    : FilledButton.icon(onPressed: _checkAll, icon: const Icon(Icons.health_and_safety_outlined), label: const Text('Test all enabled sources')),
+              ),
+              SwitchListTile(
+                title: const Text('Auto-pick best quality'),
+                subtitle: const Text('Checks one sample page per site and group, once per title, and reads the sharpest copy first. Your own picks always win.'),
+                value: st.autoQuality,
+                onChanged: (v) {
+                  st.autoQuality = v;
+                  store.settingsChanged();
+                },
+              ),
+              if (st.manualOrder)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.auto_graph),
+                    label: const Text('Let my source swaps sort this list'),
+                    onPressed: () {
+                      st.manualOrder = false;
+                      st.sourceOrder = SourceRegistry.defaultOrder;
+                      store.settingsChanged();
+                    },
+                  ),
+                )
+              else if (st.sourceSwaps.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(
+                    'Sorted by your source swaps: sites you keep switching to move up, sites you keep leaving move down. Drag to set your own order.',
+                    style: TextStyle(fontSize: 12, color: cs.outline),
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  'Drag to set priority: higher sources win when several have the same chapter. HTTP 403 means the site wants a browser check: tap ⋯ then Unlock. "No longer exists" means the site moved: tap ⋯ then Change address.',
+                  style: TextStyle(fontSize: 12, color: cs.outline),
+                ),
+              ),
+              Expanded(
+                child: ReorderableListView.builder(
+                  itemCount: order.length,
+                  onReorderItem: (from, to) {
+                    final o = [...order];
+                    final x = o.removeAt(from);
+                    o.insert(to.clamp(0, o.length), x);
+                    st.sourceOrder = o;
+                    st.manualOrder = true;
+                    store.settingsChanged();
+                  },
+                  itemBuilder: (context, i) {
+                    final id = order[i];
+                    final src = SourceRegistry.source(id)!;
+                    final enabled = !st.disabledSources.contains(id);
+                    final speed = SourceStats.instance.summary(id);
+                    final h = _health[id];
+                    return ListTile(
+                      key: ValueKey(id),
+                      leading: Switch(
+                        value: enabled,
+                        onChanged: (on) {
+                          on ? st.disabledSources.remove(id) : st.disabledSources.add(id);
+                          store.settingsChanged();
+                        },
+                      ),
+                      title: Row(
+                        children: [
+                          Text(src.name),
+                          if (src.isAdult) const Padding(padding: EdgeInsets.only(left: 6), child: Text('18+', style: TextStyle(color: Colors.red, fontSize: 11, fontWeight: FontWeight.bold))),
+                        ],
+                      ),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(Uri.parse(src.baseUrl).host + (st.domainOverrides[id] != null ? ' (custom)' : ''), style: const TextStyle(fontSize: 12)),
+                          if (speed != null) Text('${SourceStats.instance.isSlow(id) ? '🐢 Slow · ' : ''}$speed', style: const TextStyle(fontSize: 12)),
+                          if (_capturing == id) const Text('Fetching a test page…', style: TextStyle(fontSize: 12)),
+                          if (h != null) Text(h.$2, maxLines: 3, style: TextStyle(fontSize: 12, color: h.$1 ? Colors.green : Colors.red)),
+                        ],
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (!src.isApi)
+                            PopupMenuButton<String>(
+                              onSelected: (v) {
+                                switch (v) {
+                                  case 'unlock':
+                                    Navigator.push(context, MaterialPageRoute(builder: (_) => SiteBrowserPage(source: id)));
+                                  case 'address':
+                                    _editAddress(id);
+                                  case 'reset':
+                                    st.domainOverrides.remove(id);
+                                    store.settingsChanged();
+                                  case 'capture':
+                                    _capture(id);
+                                }
+                              },
+                              itemBuilder: (_) => [
+                                const PopupMenuItem(value: 'unlock', child: Text('Unlock (open site)')),
+                                const PopupMenuItem(value: 'address', child: Text('Change address')),
+                                if (st.domainOverrides[id] != null) const PopupMenuItem(value: 'reset', child: Text('Use built-in address')),
+                                const PopupMenuItem(value: 'capture', child: Text('Copy test page for Claude')),
+                              ],
+                            ),
+                          ReorderableDragStartListener(index: i, child: const Icon(Icons.drag_handle)),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Opens a site in a real browser view, so you can pass its browser check; the cookies it earns
+/// are then used by the app's own requests.
+class SiteBrowserPage extends StatelessWidget {
+  const SiteBrowserPage({super.key, required this.source});
+  final SourceID source;
+
+  @override
+  Widget build(BuildContext context) {
+    final src = SourceRegistry.source(source)!;
+    final url = Uri.parse('${src.baseUrl}/');
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(src.name),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await WebFetcher.copyCookies(url);
+              if (context.mounted) Navigator.pop(context);
+            },
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          const Padding(
+            padding: EdgeInsets.all(12),
+            child: Text('If the site shows a check ("Just a moment…", a checkbox), complete it, then tap Done.'),
+          ),
+          Expanded(
+            child: InAppWebView(
+              initialUrlRequest: URLRequest(url: WebUri.uri(url)),
+              initialSettings: InAppWebViewSettings(userAgent: Http.safariUA),
+              onLoadStop: (_, _) => WebFetcher.copyCookies(url),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class DownloadsPage extends StatelessWidget {
+  const DownloadsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final downloads = DownloadManager.instance;
+    final store = LibraryStore.instance;
+    return ListenableBuilder(
+      listenable: downloads,
+      builder: (context, _) {
+        final ids = downloads.downloaded.entries.where((e) => e.value.isNotEmpty).map((e) => e.key).toList()
+          ..sort((a, b) => (downloads.titles[a] ?? a).compareTo(downloads.titles[b] ?? b));
+        return Scaffold(
+          appBar: AppBar(title: const Text('Downloads')),
+          body: ListView(
+            children: [
+              if (downloads.queue.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: Text('Downloading (${downloads.queue.length} in queue)', style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              for (final j in downloads.queue)
+                ListTile(
+                  title: Text('${j.seriesTitle} · ${j.chapter.displayTitle}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: j.error != null
+                      ? Text(j.error!, style: const TextStyle(color: Colors.red))
+                      : LinearProgressIndicator(value: j.total == 0 ? null : j.progress),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (j.total > 0) Text('${j.done}/${j.total}', style: const TextStyle(fontSize: 12)),
+                      if (j.error != null) IconButton(icon: const Icon(Icons.refresh), onPressed: () => downloads.retry(j)),
+                      IconButton(icon: const Icon(Icons.close), onPressed: () => downloads.cancel(j)),
+                    ],
+                  ),
+                ),
+              if (ids.isEmpty && downloads.queue.isEmpty)
+                const EmptyState(
+                  icon: Icons.download_outlined,
+                  title: 'No downloads',
+                  message: 'Tap the download icon next to a chapter, or turn on Download ahead in Settings.',
+                ),
+              for (final id in ids) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 8, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(store.series[id]?.title ?? downloads.titles[id] ?? id, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          if (await confirm(context, 'Delete all downloads of this title?', action: 'Delete all', destructive: true)) {
+                            downloads.deleteAll(id);
+                          }
+                        },
+                        child: const Text('Delete all', style: TextStyle(color: Colors.red)),
+                      ),
+                    ],
+                  ),
+                ),
+                for (final key in (downloads.downloaded[id]!.toList()
+                  ..sort((a, b) => (double.tryParse(a) ?? double.infinity).compareTo(double.tryParse(b) ?? double.infinity))))
+                  ListTile(
+                    dense: true,
+                    title: Text(double.tryParse(key) != null ? 'Chapter $key' : key),
+                    trailing: IconButton(icon: const Icon(Icons.delete_outline), onPressed: () => downloads.delete(id, key)),
+                  ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
