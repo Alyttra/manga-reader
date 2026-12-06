@@ -117,6 +117,16 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
               ListTile(
+                title: Text('Vertical scroll sensitivity: ${st.stripSensitivity.toStringAsFixed(1)}x'),
+                subtitle: Slider(
+                  value: st.stripSensitivity,
+                  min: 0.5,
+                  max: 4.0,
+                  divisions: 35,
+                  onChanged: (v) => _set((s) => s.stripSensitivity = (v * 10).round() / 10),
+                ),
+              ),
+              ListTile(
                 title: Text('Preload ${st.preloadPages} pages ahead'),
                 trailing: _stepper(st.preloadPages, 2, 30, (v) => _set((s) => s.preloadPages = v)),
               ),

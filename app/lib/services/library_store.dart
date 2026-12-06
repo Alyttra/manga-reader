@@ -26,6 +26,9 @@ class AppSettings {
 
   /// Default vertical-scroll page width, as a share of the screen (titles can override it).
   double stripWidth = 1.0;
+
+  /// Vertical-scroll sensitivity: a multiplier on drag distance and fling speed.
+  double stripSensitivity = 1.6;
   int preloadPages = 6;
   bool preloadNextChapter = true;
   int downloadAhead = 2;
@@ -97,6 +100,7 @@ class AppSettings {
     'dataSaver': dataSaver,
     'pageDirection': pageDirection.name,
     'stripWidth': stripWidth,
+    'stripSensitivity': stripSensitivity,
     'preloadPages': preloadPages,
     'preloadNextChapter': preloadNextChapter,
     'downloadAhead': downloadAhead,
@@ -133,6 +137,7 @@ class AppSettings {
       s.pageDirection = PageDirection.ltr;
     }
     s.stripWidth = (v<num>('stripWidth'))?.toDouble() ?? s.stripWidth;
+    s.stripSensitivity = ((v<num>('stripSensitivity'))?.toDouble() ?? s.stripSensitivity).clamp(0.5, 4.0);
     s.preloadPages = (v<num>('preloadPages'))?.toInt() ?? s.preloadPages;
     s.preloadNextChapter = v<bool>('preloadNextChapter') ?? s.preloadNextChapter;
     s.downloadAhead = (v<num>('downloadAhead'))?.toInt() ?? s.downloadAhead;

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/physics.dart' show Simulation;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -15,6 +16,25 @@ import '../../services/source_quality.dart';
 import '../../sources/source.dart';
 import '../widgets.dart';
 import 'page_image.dart';
+
+/// Bouncing scroll physics with a sensitivity multiplier: a finger drag and a fling both
+/// travel [sensitivity] times as far, so long manhwa strips need less finger movement.
+class _SensitivePhysics extends BouncingScrollPhysics {
+  const _SensitivePhysics({required this.sensitivity, super.parent});
+  final double sensitivity;
+
+  @override
+  _SensitivePhysics applyTo(ScrollPhysics? ancestor) =>
+      _SensitivePhysics(sensitivity: sensitivity, parent: buildParent(ancestor));
+
+  @override
+  double applyPhysicsToUserOffset(ScrollMetrics position, double offset) =>
+      super.applyPhysicsToUserOffset(position, offset * sensitivity);
+
+  @override
+  Simulation? createBallisticSimulation(ScrollMetrics position, double velocity) =>
+      super.createBallisticSimulation(position, velocity * sensitivity);
+}
 
 /// One entry in the reader: a page, or the divider after a chapter.
 class _Item {
@@ -608,7 +628,7 @@ class _ReaderPageState extends State<ReaderPage> {
       controller: _scroll,
       center: _centerKey,
       scrollCacheExtent: const ScrollCacheExtent.viewport(3),
-      physics: const BouncingScrollPhysics(),
+      physics: _SensitivePhysics(sensitivity: store.settings.stripSensitivity),
       slivers: [
         SliverList(
           delegate: SliverChildBuilderDelegate((context, i) => _stripItem(_before[i], growsUp: true), childCount: _before.length),
@@ -734,7 +754,8 @@ class _ReaderPageState extends State<ReaderPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(_positionLabel, textAlign: TextAlign.center),
-              const SizedBox(height: 10),
+              _progressBar(),
+              const SizedBox(height: 4),
               Wrap(
                 alignment: WrapAlignment.center,
                 spacing: 10,
@@ -785,6 +806,26 @@ class _ReaderPageState extends State<ReaderPage> {
                     Text('${(_stripWidth * 100).round()}%', style: const TextStyle(fontSize: 12)),
                   ],
                 ),
+              if (_strip)
+                Row(
+                  children: [
+                    const Text('Speed', style: TextStyle(fontSize: 12)),
+                    Expanded(
+                      child: Slider(
+                        value: store.settings.stripSensitivity,
+                        min: 0.5,
+                        max: 4.0,
+                        divisions: 35,
+                        onChanged: (v) {
+                          store.settings.stripSensitivity = (v * 10).round() / 10;
+                          store.settingsChanged();
+                          setState(() {});
+                        },
+                      ),
+                    ),
+                    Text('${store.settings.stripSensitivity.toStringAsFixed(1)}x', style: const TextStyle(fontSize: 12)),
+                  ],
+                ),
               const SizedBox(height: 6),
               // Previous and Next sit on the side that matches the swipe direction.
               Row(
@@ -796,6 +837,43 @@ class _ReaderPageState extends State<ReaderPage> {
         ),
       ),
     );
+  }
+
+  /// Chapter progress: drag or tap to jump to any page of the chapter you are in.
+  Widget _progressBar() {
+    final all = _all;
+    if (all.isEmpty || _current >= all.length) return const SizedBox.shrink();
+    final c = _currentChapter;
+    final pages = <int>[]; // combined-list index of each page of this chapter, in order
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].chapter == c && !all[i].isDivider) pages.add(i);
+    }
+    if (pages.length < 2) return const SizedBox.shrink();
+    final cur = all[_current];
+    final pos = cur.isDivider ? (cur.chapter == c ? pages.length - 1 : 0) : cur.pageIndex.clamp(0, pages.length - 1);
+    final slider = Row(
+      children: [
+        Text('${pos + 1}', style: const TextStyle(fontSize: 12)),
+        Expanded(
+          child: Slider(
+            value: pos.toDouble(),
+            min: 0,
+            max: (pages.length - 1).toDouble(),
+            divisions: pages.length - 1,
+            onChanged: (v) {
+              final target = pages[v.round().clamp(0, pages.length - 1)];
+              if (target != _current) {
+                _jumpTo(target);
+                setState(() {});
+              }
+            },
+          ),
+        ),
+        Text('${pages.length}', style: const TextStyle(fontSize: 12)),
+      ],
+    );
+    // Right-to-left swiping runs the bar from right to left too.
+    return !_strip && _rtl ? Directionality(textDirection: TextDirection.rtl, child: slider) : slider;
   }
 
   Widget _chapterButton(String label, bool enabled, VoidCallback onTap, {required bool pointsLeft}) {
