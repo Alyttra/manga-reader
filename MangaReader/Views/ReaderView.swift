@@ -636,6 +636,19 @@ private struct PagedPage: View {
 private struct StripPage: View {
     let page: Page
     @State private var image: UIImage?
+
+    init(page: Page) {
+        self.page = page
+        // Use the cached image straight away so the page never starts as a placeholder and then grows,
+        // which would shift everything below it (or, scrolling up, make the reader jump).
+        _image = State(initialValue: ImageLoader.shared.cached(page.url))
+    }
+
+    /// Placeholder shape: the page's real proportions when it has been seen before.
+    private var placeholderAspect: CGFloat {
+        if let s = ImageLoader.shared.knownSize(page.url), s.height > 0 { return s.width / s.height }
+        return 0.7
+    }
     @State private var failed = false
     @State private var attempt = 0
 
@@ -654,10 +667,11 @@ private struct StripPage: View {
                         ProgressView().tint(.white)
                     }
                 }
-                .aspectRatio(0.7, contentMode: .fit)
+                .aspectRatio(placeholderAspect, contentMode: .fit)
             }
         }
         .task(id: "\(page.url.absoluteString)#\(attempt)") {
+            if image != nil { return }
             if let c = ImageLoader.shared.cached(page.url) { image = c; return }
             do { image = try await ImageLoader.shared.image(for: page) } catch { failed = true }
         }

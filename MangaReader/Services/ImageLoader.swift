@@ -7,11 +7,15 @@ actor ImageLoader {
     static let shared = ImageLoader()
 
     nonisolated(unsafe) private let memory = NSCache<NSURL, UIImage>()
+    /// Pixel size of every page seen, kept after the image itself leaves memory, so a page scrolled
+    /// back into view gets its real height at once instead of a placeholder that later resizes.
+    nonisolated(unsafe) private let sizes = NSCache<NSURL, NSValue>()
     private var inflight: [URL: Task<UIImage, Error>] = [:]
     nonisolated let diskDir: URL
 
     init() {
         memory.totalCostLimit = 400 * 1024 * 1024
+        sizes.countLimit = 5000
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         diskDir = caches.appendingPathComponent("Pages", isDirectory: true)
         try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
@@ -19,6 +23,10 @@ actor ImageLoader {
 
     nonisolated func cached(_ url: URL) -> UIImage? {
         memory.object(forKey: url as NSURL)
+    }
+
+    nonisolated func knownSize(_ url: URL) -> CGSize? {
+        sizes.object(forKey: url as NSURL)?.cgSizeValue
     }
 
     func image(for page: Page) async throws -> UIImage {
@@ -52,6 +60,7 @@ actor ImageLoader {
         let img = try await task.value
         let cost = Int(img.size.width * img.size.height * img.scale * img.scale * 4)
         memory.setObject(img, forKey: page.url as NSURL, cost: cost)
+        sizes.setObject(NSValue(cgSize: img.size), forKey: page.url as NSURL)
         return img
     }
 
