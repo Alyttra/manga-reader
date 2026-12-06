@@ -19,7 +19,7 @@ A quick tour of what the app does, with the parts that are different from other 
 - A small **?** on a card means the app isn't certain about that title's tags or content level. Tap it to see why.
 - **For you** (recommendations) suggests titles based on what you've saved and read.
 
-## Only in Mio: one title, many sites
+## Key Features
 
 - Mio Manga pulls from many manga sites at once (MangaDex plus lots of others). **Each title shows up once**, never once per site.
 - Chapters are merged from every site that has them. If one site is missing a chapter, another fills the gap.
