@@ -21,7 +21,7 @@ A quick tour of what the app does, with the parts that are different from other 
 
 ## Key Features
 
-- Mio Manga pulls from many manga sites at once (MangaDex plus lots of others). **Each title shows up once**, never once per site.
+- Mio Manga pulls from many manga sites at once (MangaDex plus lots of others). **Each title shows up once**, even if it exists on multiple sites.
 - Chapters are merged from every site that has them. If one site is missing a chapter, another fills the gap.
 - On a title's page, **Read from** (or tap a chapter's source badge) lets you pick which site to read that chapter from. If you swap a title to a different site, Mio remembers it.
 - **Find on another site** links a title to a copy on a site that missed it.
