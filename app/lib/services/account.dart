@@ -8,6 +8,12 @@ import '../core/kv.dart';
 import 'firebase_config.dart';
 
 /// A sign-in problem worded for the person, not the server.
+class _RegisterFailed implements Exception {
+  _RegisterFailed({required this.taken, required this.detail});
+  final bool taken;
+  final String detail;
+}
+
 class AccountException implements Exception {
   AccountException(this.message);
   final String message;
@@ -78,11 +84,13 @@ class Account extends ChangeNotifier {
     final uid = '${r['localId']}';
     try {
       await _registerUsername(name, uid, mail.isEmpty ? null : mail);
-    } catch (e) {
-      // Someone took the name a moment ago: undo the half-made account.
-      await _post('https://identitytoolkit.googleapis.com/v1/accounts:delete', {'idToken': r['idToken']});
+    } on _RegisterFailed catch (e) {
+      // Undo the half-made account so the person can try again with a clean slate.
+      try {
+        await _post('https://identitytoolkit.googleapis.com/v1/accounts:delete', {'idToken': await idToken()});
+      } catch (_) {}
       _clear();
-      throw AccountException('That username is taken.');
+      throw AccountException(e.taken ? 'That username is taken.' : 'Could not save the username (${e.detail}). Nothing was created, so try again.');
     }
     _saveInfo(AccountInfo(uid: uid, email: '${r['email']}', username: name, provider: 'password'));
   }
@@ -171,11 +179,17 @@ class Account extends ChangeNotifier {
     await _auth('accounts:sendOobCode', {'requestType': 'VERIFY_AND_CHANGE_EMAIL', 'idToken': await idToken(), 'newEmail': e});
   }
 
-  /// Picks up an email confirmed since the last launch.
+  /// Picks up an email confirmed since the last launch, and registers a username that never got
+  /// saved (so it can be used to sign in on other devices).
   Future<void> refreshProfile() async {
     final i = info;
     if (i == null || i.provider != 'password') return;
     try {
+      final name = i.username;
+      if (name != null) {
+        final reg = await _lookupUsername(name);
+        if (reg == null) await _registerUsername(name, i.uid, i.hasRealEmail ? i.email : null);
+      }
       final r = await _auth('accounts:lookup', {'idToken': await idToken()});
       final user = (r['users'] as List?)?.firstOrNull as Map?;
       final email = '${user?['email'] ?? ''}';
@@ -287,7 +301,11 @@ class Account extends ChangeNotifier {
         ],
       }),
     );
-    if (res.statusCode != 200) throw AccountException('Could not save the username.');
+    if (res.statusCode != 200) {
+      final j = _json(res);
+      final status = '${(j['error'] as Map?)?['status'] ?? res.statusCode}';
+      throw _RegisterFailed(taken: status == 'ALREADY_EXISTS' || status == 'FAILED_PRECONDITION', detail: status);
+    }
   }
 
   // ---- HTTP ----
