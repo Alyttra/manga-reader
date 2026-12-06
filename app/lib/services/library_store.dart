@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
 import '../sources/source.dart';
+import 'sync_marks.dart';
 import 'tags.dart';
 
 class AppSettings {
@@ -237,6 +238,7 @@ class LibraryStore extends ChangeNotifier {
     if (!s.inLibrary) {
       s.inLibrary = true;
       s.dateAdded = DateTime.now();
+      SyncMarks.set(SyncMarks.key(['lib', id]), true);
     }
   });
 
@@ -247,6 +249,7 @@ class LibraryStore extends ChangeNotifier {
       if (status != null && !s.inLibrary) {
         s.inLibrary = true;
         s.dateAdded = DateTime.now();
+        SyncMarks.set(SyncMarks.key(['lib', id]), true);
       }
     });
     if (status != ReadStatus.reading) markUpdatesSeen(id);
@@ -257,8 +260,9 @@ class LibraryStore extends ChangeNotifier {
       s.inLibrary = false;
       s.readStatus = null;
     });
+    SyncMarks.set(SyncMarks.key(['lib', id]), false);
     for (final f in folders) {
-      f.seriesIds.remove(id);
+      if (f.seriesIds.remove(id)) SyncMarks.set(SyncMarks.key(['member', f.id, id]), false);
     }
     updates.removeWhere((u) => u.seriesId == id);
     changed();
@@ -268,7 +272,9 @@ class LibraryStore extends ChangeNotifier {
   void markReadThrough(String id, List<MergedChapter> all, int index) {
     if (index < 0 || index >= all.length) return;
     mutate(id, (s) {
-      s.readChapters.addAll(all.take(index + 1).map((c) => c.key));
+      for (final c in all.take(index + 1)) {
+        if (s.readChapters.add(c.key)) markRead(id, c.key, true);
+      }
       s.lastChapterKey = all[index].key;
       s.lastPageIndex = 0;
       s.lastPageCount = 1;
@@ -277,8 +283,18 @@ class LibraryStore extends ChangeNotifier {
   }
 
   void toggleRead(String id, String key) => mutate(id, (s) {
-    if (!s.readChapters.remove(key)) s.readChapters.add(key);
+    final nowRead = !s.readChapters.remove(key);
+    if (nowRead) s.readChapters.add(key);
+    markRead(id, key, nowRead);
   });
+
+  /// Records a read/unread change for sync. Only matters once a chapter was ever un-read
+  /// somewhere, so plain reads are recorded only when an unread mark exists to overrule.
+  void markRead(String id, String key, bool read) {
+    final k = SyncMarks.key(['read', id, key]);
+    if (read && !SyncMarks.has(k)) return;
+    SyncMarks.set(k, read);
+  }
 
   // ---- Folders ----
 
@@ -287,6 +303,7 @@ class LibraryStore extends ChangeNotifier {
     if (n.isEmpty) return null;
     final f = LibraryFolder(id: '${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 30)}', name: n);
     folders.add(f);
+    SyncMarks.set(SyncMarks.key(['folder', f.id]), true);
     changed();
     return f;
   }
@@ -301,6 +318,7 @@ class LibraryStore extends ChangeNotifier {
 
   void deleteFolder(String id) {
     folders.removeWhere((f) => f.id == id);
+    SyncMarks.set(SyncMarks.key(['folder', id]), false);
     changed();
   }
 
@@ -311,10 +329,12 @@ class LibraryStore extends ChangeNotifier {
   void toggleFolder(String seriesId, String folderId) {
     final f = folders.where((f) => f.id == folderId).firstOrNull;
     if (f == null) return;
-    if (!f.seriesIds.remove(seriesId)) {
+    final added = !f.seriesIds.remove(seriesId);
+    if (added) {
       f.seriesIds.add(seriesId);
       addToLibrary(seriesId);
     }
+    SyncMarks.set(SyncMarks.key(['member', folderId, seriesId]), added);
     changed();
   }
 

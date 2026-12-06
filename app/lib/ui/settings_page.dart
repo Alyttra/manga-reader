@@ -12,6 +12,7 @@ import '../services/chapter_service.dart';
 import '../services/library_jobs.dart';
 import '../services/library_store.dart';
 import '../sources/source.dart';
+import 'settings/account_page.dart';
 import 'settings/backup_page.dart';
 import 'widgets.dart';
 
@@ -145,6 +146,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DownloadsPage())),
               ),
               _footer('Downloaded chapters are separate and are kept until you delete them in Downloads.'),
+              _section('Account'),
+              ListTile(
+                title: const Text('Account and sync'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AccountPage())),
+              ),
+              _footer('Optional. Sign in to keep your library the same on every device.'),
               _section('Backup'),
               ListTile(
                 title: const Text('Backup and restore'),

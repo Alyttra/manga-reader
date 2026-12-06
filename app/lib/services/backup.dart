@@ -48,8 +48,14 @@ class Backup {
 
   /// KV keys that are rebuilt from the network and not worth saving. Everything else in KV is
   /// backed up, so new preferences are included without touching this file.
+  /// Account sign-in and sync bookkeeping are per device and never leave it through a backup.
   static bool isCacheKey(String k) =>
-      k.startsWith('malRatings') || k.startsWith('titleFacts') || k == 'sourceStats' || k.startsWith('tags.');
+      k.startsWith('malRatings') ||
+      k.startsWith('titleFacts') ||
+      k == 'sourceStats' ||
+      k.startsWith('tags.') ||
+      k.startsWith('account.') ||
+      k.startsWith('sync.');
 
   static final Map<String, BackupPart> _parts = {};
 
@@ -140,6 +146,26 @@ class Backup {
     }
     for (final e in _parts.entries) {
       if (b[e.key] is Map) await e.value.import(b[e.key] as Map, mode);
+    }
+    for (final f in _afterImport) {
+      f();
+    }
+  }
+
+  /// Used by account sync: puts an already-merged library in place, then (if given) the synced
+  /// preferences, then registered parts in merge mode. No safety backup here; sync makes its own.
+  static Future<void> applyMerged(Map library, Map? prefs, Map parts) async {
+    await LibraryStore.instance.restore(library);
+    if (prefs != null) {
+      for (final e in prefs.entries) {
+        final k = '${e.key}';
+        if (isCacheKey(k)) continue;
+        KV.set(k, k == 'discover.presets' ? mergePresets(KV.get<List>(k), e.value) : e.value);
+      }
+      await KV.flush();
+    }
+    for (final e in _parts.entries) {
+      if (parts[e.key] is Map) await e.value.import(parts[e.key] as Map, ImportMode.merge);
     }
     for (final f in _afterImport) {
       f();
