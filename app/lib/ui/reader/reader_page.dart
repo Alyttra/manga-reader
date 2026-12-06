@@ -16,8 +16,8 @@ import '../../sources/source.dart';
 import '../widgets.dart';
 import 'page_image.dart';
 
-/// Bouncing scroll physics with a sensitivity multiplier: a finger drag and a fling both
-/// travel [sensitivity] times as far, so long manhwa strips need less finger movement.
+/// Bouncing physics that makes a finger drag travel [sensitivity] times as far.
+/// (Fling speed is scaled once, at the moment the finger lifts: see [_StripPosition].)
 class _SensitivePhysics extends BouncingScrollPhysics {
   const _SensitivePhysics({required this.sensitivity, super.parent});
   final double sensitivity;
@@ -33,10 +33,26 @@ class _SensitivePhysics extends BouncingScrollPhysics {
   @override
   double applyPhysicsToUserOffset(ScrollMetrics position, double offset) =>
       super.applyPhysicsToUserOffset(position, offset * sensitivity);
+}
+
+/// Scales fling speed only when a finger drag ends. (Scaling inside the physics instead is
+/// wrong: Flutter restarts a fling with its own velocity whenever page sizes change, which
+/// would multiply the speed again and again.)
+class _StripPosition extends ScrollPositionWithSingleContext {
+  _StripPosition(this.sensitivity, {required super.physics, required super.context, super.initialPixels, super.keepScrollOffset, super.oldPosition, super.debugLabel});
+  final double Function() sensitivity;
 
   @override
-  Simulation? createBallisticSimulation(ScrollMetrics position, double velocity) =>
-      super.createBallisticSimulation(position, velocity * sensitivity);
+  void goBallistic(double velocity) => super.goBallistic(activity is DragScrollActivity ? velocity * sensitivity() : velocity);
+}
+
+class _StripController extends ScrollController {
+  _StripController(this.sensitivity);
+  final double Function() sensitivity;
+
+  @override
+  ScrollPosition createScrollPosition(ScrollPhysics physics, ScrollContext context, ScrollPosition? oldPosition) =>
+      _StripPosition(sensitivity, physics: physics, context: context, initialPixels: initialScrollOffset, keepScrollOffset: keepScrollOffset, oldPosition: oldPosition, debugLabel: debugLabel);
 }
 
 /// One entry in the reader: a page, or the divider after a chapter.
@@ -93,7 +109,7 @@ class _ReaderPageState extends State<ReaderPage> {
   String? _nextError;
   final Map<int, SourceID> _loadedFrom = {};
 
-  final _scroll = ScrollController();
+  late final _scroll = _StripController(() => store.settings.stripSensitivity);
   PageController? _pager;
   final _centerKey = UniqueKey();
   int _current = 0; // index into the combined list (before reversed + after)
@@ -646,24 +662,28 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Widget _stripView() {
-    final view = _stripScroll();
-    if (!store.settings.stripSideDrag) return view;
-    // Sideways drags scroll too: left moves forward, scaled by the speed setting.
+    // Always wrapped, so switching the feature on or off never rebuilds the scroll view.
+    final on = store.settings.stripSideDrag;
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onHorizontalDragUpdate: (d) {
-        if (!_scroll.hasClients) return;
-        final pos = _scroll.position;
-        final dir = store.settings.stripSideDragRight ? -1.0 : 1.0;
-        final target = pos.pixels - dir * d.delta.dx * store.settings.stripSensitivity;
-        pos.jumpTo(target.clamp(pos.minScrollExtent, pos.maxScrollExtent));
-      },
-      onHorizontalDragEnd: (d) {
-        if (!_scroll.hasClients) return;
-        final pos = _scroll.position;
-        if (pos is ScrollPositionWithSingleContext) pos.goBallistic((store.settings.stripSideDragRight ? 1.0 : -1.0) * d.velocity.pixelsPerSecond.dx);
-      },
-      child: view,
+      onHorizontalDragUpdate: on
+          ? (d) {
+              if (!_scroll.hasClients) return;
+              final pos = _scroll.position;
+              final dir = store.settings.stripSideDragRight ? -1.0 : 1.0;
+              final target = pos.pixels - dir * d.delta.dx * store.settings.stripSensitivity;
+              pos.jumpTo(target.clamp(pos.minScrollExtent, pos.maxScrollExtent));
+            }
+          : null,
+      onHorizontalDragEnd: on
+          ? (d) {
+              if (!_scroll.hasClients) return;
+              final pos = _scroll.position;
+              final dir = store.settings.stripSideDragRight ? 1.0 : -1.0;
+              if (pos is ScrollPositionWithSingleContext) pos.goBallistic(dir * d.velocity.pixelsPerSecond.dx * store.settings.stripSensitivity);
+            }
+          : null,
+      child: _stripScroll(),
     );
   }
 
