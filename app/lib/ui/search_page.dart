@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../models/models.dart';
 import '../services/chapter_service.dart';
 import '../services/discover_model.dart';
 import '../services/library_store.dart';
@@ -613,7 +614,7 @@ class _TagSheetState extends State<TagSheet> {
         builder: (context, _) => SafeArea(
           child: ReorderableListView(
             shrinkWrap: true,
-            onReorder: model.movePreset,
+            onReorderItem: model.movePreset,
             children: [
               for (final p in model.presets)
                 ListTile(

@@ -5,14 +5,19 @@ import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/frame_stats.dart';
-import 'ui/speedtest/grid_page.dart';
+import 'core/kv.dart';
+import 'services/library_jobs.dart';
+import 'services/library_store.dart';
+import 'ui/library_page.dart';
+import 'ui/search_page.dart';
+import 'ui/settings_page.dart';
+import 'ui/updates_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Portrait only, on every device.
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   // Android phones often start apps at 60 Hz; ask for the screen's fastest rate.
-  // (iPads with ProMotion run at 120 Hz through the Info.plist setting.)
   if (Platform.isAndroid) {
     try {
       await FlutterDisplayMode.setHighRefreshRate();
@@ -22,7 +27,10 @@ Future<void> main() async {
   PaintingBinding.instance.imageCache
     ..maximumSizeBytes = 250 << 20
     ..maximumSize = 400;
-  FrameStats.instance; // start measuring from launch
+  FrameStats.instance;
+  await KV.init();
+  await LibraryStore.instance.load();
+  await DownloadManager.instance.init();
   runApp(const MioApp());
 }
 
@@ -41,7 +49,97 @@ class MioApp extends StatelessWidget {
         // Apple-style scrolling feel (bounce, flick) on every device.
         platform: TargetPlatform.iOS,
       ),
-      home: const GridPage(),
+      home: const RootPage(),
+    );
+  }
+}
+
+/// Library · Updates · Search · Downloads · Settings, each tab keeping its own page stack.
+class RootPage extends StatefulWidget {
+  const RootPage({super.key});
+  @override
+  State<RootPage> createState() => _RootPageState();
+}
+
+class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
+  int _tab = 0;
+  final _navKeys = List.generate(5, (_) => GlobalKey<NavigatorState>());
+  final _built = <int>{0};
+
+  static const _pages = <Widget>[LibraryPage(), UpdatesPage(), SearchPage(), DownloadsPage(), SettingsPage()];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    LibraryUpdater.instance.checkIfStale();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      LibraryUpdater.instance.checkIfStale();
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      LibraryStore.instance.save();
+      KV.flush();
+    }
+  }
+
+  Widget _tabNavigator(int i) => Navigator(
+    key: _navKeys[i],
+    onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => _pages[i]),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        final nav = _navKeys[_tab].currentState;
+        if (nav != null && nav.canPop()) nav.pop();
+      },
+      child: Scaffold(
+        body: IndexedStack(
+          index: _tab,
+          children: [for (var i = 0; i < 5; i++) _built.contains(i) ? _tabNavigator(i) : const SizedBox.shrink()],
+        ),
+        bottomNavigationBar: ListenableBuilder(
+          listenable: LibraryStore.instance,
+          builder: (context, _) {
+            final unseen = LibraryStore.instance.unseenUpdateCount;
+            return NavigationBar(
+              selectedIndex: _tab,
+              onDestinationSelected: (i) {
+                if (i == _tab) {
+                  _navKeys[i].currentState?.popUntil((r) => r.isFirst);
+                } else {
+                  setState(() {
+                    _tab = i;
+                    _built.add(i);
+                  });
+                }
+              },
+              destinations: [
+                const NavigationDestination(icon: Icon(Icons.collections_bookmark_outlined), label: 'Library'),
+                NavigationDestination(
+                  icon: Badge(isLabelVisible: unseen > 0, label: Text('$unseen'), child: const Icon(Icons.notifications_none)),
+                  label: 'Updates',
+                ),
+                const NavigationDestination(icon: Icon(Icons.search), label: 'Search'),
+                const NavigationDestination(icon: Icon(Icons.download_outlined), label: 'Downloads'),
+                const NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Settings'),
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 }

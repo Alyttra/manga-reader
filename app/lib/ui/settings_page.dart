@@ -285,10 +285,10 @@ class _SourcesPageState extends State<SourcesPage> {
               Expanded(
                 child: ReorderableListView.builder(
                   itemCount: order.length,
-                  onReorder: (from, to) {
+                  onReorderItem: (from, to) {
                     final o = [...order];
                     final x = o.removeAt(from);
-                    o.insert(to > from ? to - 1 : to, x);
+                    o.insert(to.clamp(0, o.length), x);
                     st.sourceOrder = o;
                     store.settingsChanged();
                   },

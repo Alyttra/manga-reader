@@ -645,7 +645,7 @@ class DiscoverModel extends ChangeNotifier {
 
   void movePreset(int from, int to) {
     final p = presets.removeAt(from);
-    presets.insert(to > from ? to - 1 : to, p);
+    presets.insert(to.clamp(0, presets.length), p);
     _savePresets();
   }
 
