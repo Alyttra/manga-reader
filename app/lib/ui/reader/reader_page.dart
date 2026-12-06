@@ -654,7 +654,9 @@ class _ReaderPageState extends State<ReaderPage> {
         pos.jumpTo(target.clamp(pos.minScrollExtent, pos.maxScrollExtent));
       },
       onHorizontalDragEnd: (d) {
-        if (_scroll.hasClients) _scroll.position.goBallistic(-d.velocity.pixelsPerSecond.dx);
+        if (!_scroll.hasClients) return;
+        final pos = _scroll.position;
+        if (pos is ScrollPositionWithSingleContext) pos.goBallistic(-d.velocity.pixelsPerSecond.dx);
       },
       child: view,
     );
