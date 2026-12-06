@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/frame_stats.dart';
 import 'core/kv.dart';
+import 'services/backup.dart';
 import 'services/library_jobs.dart';
 import 'services/library_store.dart';
 import 'ui/library_page.dart';
@@ -31,6 +32,7 @@ Future<void> main() async {
   await KV.init();
   await LibraryStore.instance.load();
   await DownloadManager.instance.init();
+  Backup.start();
   runApp(const MioApp());
 }
 

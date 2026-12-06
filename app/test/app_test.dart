@@ -8,7 +8,6 @@ import 'package:mangareader/models/models.dart';
 import 'package:mangareader/services/library_jobs.dart';
 import 'package:mangareader/services/library_store.dart';
 import 'package:mangareader/ui/series_page.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
