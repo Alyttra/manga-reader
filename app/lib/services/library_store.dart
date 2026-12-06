@@ -225,7 +225,6 @@ class LibraryStore extends ChangeNotifier {
     if (s.preferredSources?.isEmpty ?? false) s.preferredSources = null;
     s.chapterOverrides.removeWhere((_, id) => gone(id));
   }
-  }
 
   List<Series> get library => series.values.where((s) => s.inLibrary).toList();
 
