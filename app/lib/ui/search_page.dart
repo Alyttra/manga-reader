@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../models/models.dart';
@@ -36,11 +38,25 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _query.dispose();
     super.dispose();
   }
 
+  Timer? _debounce;
+
+  /// Searches shortly after the last keystroke, so results appear as you type.
+  void _typed(String _) {
+    setState(() {});
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 450), () {
+      final q = _query.text.trim();
+      if (mounted && q != model.query && (q.isEmpty || q.length >= 2)) _submit();
+    });
+  }
+
   void _submit() {
+    _debounce?.cancel();
     model.query = _query.text.trim();
     SearchPage.reload();
   }
@@ -69,7 +85,7 @@ class _SearchPageState extends State<SearchPage> {
                 },
               ),
           ],
-          onChanged: (_) => setState(() {}),
+          onChanged: _typed,
           onSubmitted: (_) => _submit(),
           textInputAction: TextInputAction.search,
         ),
