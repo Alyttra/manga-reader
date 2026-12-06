@@ -70,6 +70,8 @@ class _SeriesPageState extends State<SeriesPage> {
     if (cached != null && mounted) {
       _lists = cached;
       _remerge();
+      // A title from Manual Library Import still waiting for its chapter to be matched.
+      store.applyImport(widget.seriesId, _chapters);
       _maybeAutoContinue();
     }
     await _load();
@@ -113,6 +115,7 @@ class _SeriesPageState extends State<SeriesPage> {
     _failures = failures;
     _remerge();
     if (lists.isNotEmpty) await ChapterCache.write(widget.seriesId, merged);
+    store.applyImport(widget.seriesId, _chapters);
     store.ingest(_chapters, widget.seriesId);
     store.markUpdatesSeen(widget.seriesId);
     setState(() => _loading = false);

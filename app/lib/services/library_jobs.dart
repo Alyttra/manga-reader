@@ -56,6 +56,7 @@ class LibraryUpdater extends ChangeNotifier {
             failed++;
           } else {
             await ChapterCache.write(s.id, lists);
+            _store.applyImport(s.id, merged);
             _store.ingest(merged, s.id);
           }
         }),
