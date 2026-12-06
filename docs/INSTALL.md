@@ -1,8 +1,8 @@
 # Install Mio Manga
 
-Mio Manga is free and not on the App Store, so you install it with a helper app. Pick your device.
+Mio Manga is a free manga reader. It isn't on the App Store, so the steps below install it directly. Follow the section for your device, top to bottom. Nothing else to read.
 
-You will need the **source link** below. Keep it handy:
+Keep this link handy, you'll paste it later (iPad/iPhone only):
 
 ```
 https://github.com/Alyttra/manga-reader/releases/latest/download/apps.json
@@ -10,51 +10,60 @@ https://github.com/Alyttra/manga-reader/releases/latest/download/apps.json
 
 ---
 
-## iPad or iPhone (SideStore)
+# iPad or iPhone
 
-SideStore installs apps using your own free Apple ID. No paid developer account is needed.
+You need: a Windows PC or Mac for the first install only, a USB cable, Wi-Fi, and an Apple ID (a free one is fine, nothing is charged). Takes about 20 minutes.
 
-### Step 1: One-time setup (needs a computer, about 20 minutes)
+## Part 1: On your iPad/iPhone
 
-1. On a Windows PC or Mac, follow the official guide to put SideStore on your device: https://docs.sidestore.io/docs/installation/prerequisites
-2. Use your normal Apple ID when it asks you to sign in. It signs the apps for you and nothing is charged. If you prefer, make a spare free Apple ID just for this.
-3. When SideStore is on your device, open it and sign in with the same Apple ID. After that you don't need the computer again.
+1. Open the **App Store**, search **LocalDevVPN**, and install it.
+2. Open LocalDevVPN and tap **Connect**. Tap **Allow** if it asks to add a VPN, then enter your passcode. (This is not a real VPN. It's how SideStore talks to your own device. Turn it on whenever you install or refresh apps.)
 
-> If SideStore shows "ADI native error -45063" when signing in, that is a known SideStore bug, not something you did wrong. Check https://github.com/SideStore/SideStore/issues for the current workaround.
+## Part 2: On your computer
 
-### Step 2: Add Mio Manga
+3. **Windows only:** install iTunes from apple.com/itunes (the direct download from Apple, or the Microsoft Store version). You don't need to use it. Mac users skip this.
+4. Download **iloader** from https://github.com/nab138/iloader/releases : the `.dmg` for Mac, or the `.msi` for Windows. Install and open it.
+5. Plug your iPad/iPhone into the computer with the cable. If it asks **Trust This Computer**, tap **Trust** and enter your passcode.
+6. In iloader, sign in with your Apple ID (watch the capitals, it's case-sensitive), pick your device, and choose **Install SideStore (Stable)**. Wait until it finishes.
 
-1. Open **SideStore** and go to the **Sources** tab.
-2. Tap **+** and paste the source link above. Tap **Add**.
-3. Open the Mio Manga source and tap **Free** (or **Get**) next to Mio Manga.
-4. When it finishes, Mio Manga appears on your home screen.
+## Part 3: Back on your iPad/iPhone
 
-Later versions show up in SideStore as updates. Open SideStore > **My Apps** and tap **Update**.
+7. Open **Settings › General › VPN & Device Management**. Under **Developer App**, tap your Apple ID, then **Allow & Restart** (enter your passcode if asked).
+8. Open **Settings › Privacy & Security**, scroll to the bottom, turn on **Developer Mode**, and let the device restart.
+9. Open **LocalDevVPN** and tap **Connect**.
+10. Open **SideStore** and sign in with the same Apple ID you used in iloader.
+11. Tap **My Apps**, then tap the **7 DAYS** badge next to SideStore to refresh it. If it asks to revoke or create a new certificate, tap **Yes** / **Refresh Now**.
 
-### The 7-day refresh
+You can unplug now. The computer isn't needed again.
 
-Apps signed with a free Apple ID stop opening after **7 days**. SideStore renews them for you:
+## Part 4: Add and install Mio Manga
 
-- Keep **Background Refresh** on for SideStore (Settings > General > Background App Refresh).
-- Open SideStore every few days. If Mio Manga's badge in **My Apps** says it is about to expire, tap **Refresh All**.
-- If you were away for more than 7 days and the app won't open, just open SideStore and tap **Refresh All**. Your library and settings are kept.
+12. In SideStore, tap **Sources**, then **+**, paste the link from the top of this page, and tap **Add**.
+13. Open the **Mio Manga** source and tap **Free** next to Mio Manga. Wait for it to finish. (Keep LocalDevVPN connected.)
+14. Mio Manga is now on your home screen.
+
+## Updates and the 7-day refresh
+
+- Apps installed this way stop opening after **7 days** unless they are refreshed. SideStore does it for you, but only if LocalDevVPN is connected and Wi-Fi is on.
+- Easy habit: once or twice a week, connect LocalDevVPN, open SideStore, go to **My Apps**, and tap **Refresh All**. Your library and settings are kept.
+- If Mio Manga won't open, it just expired. Do the same thing: LocalDevVPN **Connect**, then SideStore › My Apps › **Refresh All**.
+- New versions of Mio Manga appear in SideStore › My Apps with an **Update** button.
 
 ---
 
-## Android (Obtainium)
+# Android
 
-Obtainium installs and updates apps straight from GitHub.
-
-1. Install Obtainium from https://github.com/ImranR98/Obtainium/releases (download the latest APK and open it). Allow "install from this source" when Android asks.
-2. Open Obtainium, tap **Add App** and paste this link:
+1. On your phone, open https://github.com/ImranR98/Obtainium/releases/latest and download the Obtainium `.apk` (pick `app-arm64-v8a-release.apk` if unsure). Open it and tap **Install**. Allow "install from this source" if Android asks.
+2. Open **Obtainium**, tap **Add App**, paste this, and tap **Add**:
    ```
    https://github.com/Alyttra/manga-reader
    ```
-3. Leave the other options at their defaults. You don't need to turn on prereleases or any filters. Tap **Add**, then **Install**.
-4. Obtainium checks for new versions on its own and tells you when an update is ready. Tap **Update**.
+   Leave all other options as they are.
+3. Tap **Install**.
+4. Obtainium checks for new versions on its own. When it says an update is ready, tap **Update**.
 
 ---
 
-## Sending feedback
+# Send feedback
 
-Found a bug or have an idea? Open Mio Manga > **Settings** > **Send feedback**. It includes your app version and device automatically.
+Found a bug or have an idea? In Mio Manga, open **Settings › Send feedback**, choose Bug or Idea, and type what happened. Your app version and device are added automatically.
