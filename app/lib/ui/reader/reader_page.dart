@@ -74,6 +74,9 @@ class _ReaderPageState extends State<ReaderPage> {
   bool get _strip => _layout == ReadingLayout.vertical;
   bool get _rtl => store.settings.pageDirection == PageDirection.rtl;
   bool _controls = false;
+  DateTime _lastScrollAt = DateTime(2000);
+  bool _caughtScroll = false; // this touch stopped a moving scroll
+
 
   // Items before the starting chapter grow upward (strip mode) so adding a previous
   // chapter never shifts what you are looking at. _before[0] is the item just above.
@@ -291,6 +294,7 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   void _onStripScroll() {
+    _lastScrollAt = DateTime.now();
     if (!_scroll.hasClients || _after.isEmpty) return;
     final pos = _scroll.position;
     final width = _pageWidth;
@@ -533,6 +537,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
   /// In swipe mode, a tap near the left or right edge turns the page; any tap hides the controls.
   void _onTapUp(TapUpDetails d) {
+    if (_caughtScroll) return; // a tap that only stopped a moving scroll does nothing
     if (_controls) {
       setState(() => _controls = false);
       return;
@@ -545,6 +550,19 @@ class _ReaderPageState extends State<ReaderPage> {
     final forward = _rtl ? leftSide : !leftSide;
     final target = (_current + (forward ? 1 : -1)).clamp(0, _all.length - 1);
     _pager!.animateToPage(target, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+  }
+
+  /// Press-and-hold toggles the controls, but only near the centre, and never when the touch
+  /// began by catching a moving scroll.
+  void _onLongPress(LongPressStartDetails d) {
+    if (_caughtScroll) return;
+    if (!_controls) {
+      final size = MediaQuery.sizeOf(context);
+      final x = d.globalPosition.dx / size.width, y = d.globalPosition.dy / size.height;
+      if (x < 0.22 || x > 0.78 || y < 0.2 || y > 0.8) return;
+    }
+    HapticFeedback.selectionClick();
+    setState(() => _controls = !_controls);
   }
 
   // ---- UI ----
@@ -589,13 +607,13 @@ class _ReaderPageState extends State<ReaderPage> {
     }
     return Scaffold(
       backgroundColor: Colors.black,
-      body: GestureDetector(
+      body: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => _caughtScroll = DateTime.now().difference(_lastScrollAt) < const Duration(milliseconds: 150),
+        child: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTapUp: _onTapUp,
-        onLongPress: () {
-          HapticFeedback.selectionClick();
-          setState(() => _controls = !_controls);
-        },
+        onLongPressStart: _onLongPress,
         child: Stack(
           children: [
             Positioned.fill(child: body),
@@ -618,6 +636,7 @@ class _ReaderPageState extends State<ReaderPage> {
             if (_controls) _topBar(),
             if (_controls) _bottomBar(),
           ],
+        ),
         ),
       ),
     );
