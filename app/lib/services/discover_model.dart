@@ -645,7 +645,7 @@ class DiscoverModel extends ChangeNotifier {
 
   void movePreset(int from, int to) {
     final p = presets.removeAt(from);
-    presets.insert(to > from ? to - 1 : to, p);
+    presets.insert(to.clamp(0, presets.length), p);
     _savePresets();
   }
 
@@ -661,6 +661,13 @@ class DiscoverModel extends ChangeNotifier {
 
   void _savePresets() {
     KV.set('discover.presets', jsonDecode(jsonEncode([for (final p in presets) p.toJson()])));
+    notifyListeners();
+  }
+
+  /// Rereads presets and filters from storage (after a backup import).
+  void reloadSaved() {
+    _loadFilters();
+    _loadPresets();
     notifyListeners();
   }
 

@@ -92,6 +92,17 @@ class ImageStore {
     file(url, headers: headers).ignore();
   }
 
+  /// Bytes the page cache uses on disk.
+  Future<int> diskUsage() async {
+    var total = 0;
+    try {
+      await for (final f in (await _cacheDir()).list()) {
+        if (f is File) total += await f.length();
+      }
+    } catch (_) {}
+    return total;
+  }
+
   Future<void> clear() async {
     final dir = await _cacheDir();
     await dir.delete(recursive: true);
