@@ -276,6 +276,16 @@ class LibraryStore extends ChangeNotifier {
     if (index == all.length - 1) markUpdatesSeen(id);
   }
 
+  /// Marks one chapter read or unread, including the parts it was joined from.
+  void setRead(String id, MergedChapter c, bool read) => mutate(id, (s) {
+    if (read) {
+      s.readChapters.add(c.key);
+    } else {
+      s.readChapters.remove(c.key);
+      s.readChapters.removeAll(c.aliases);
+    }
+  });
+
   void toggleRead(String id, String key) => mutate(id, (s) {
     if (!s.readChapters.remove(key)) s.readChapters.add(key);
   });
@@ -328,11 +338,16 @@ class LibraryStore extends ChangeNotifier {
     final now = DateTime.now();
     s.chapterCount = chapters.length;
     s.latestChapter = chapters.last.number;
-    final keys = {for (final c in chapters) c.key};
+    // Aliases count as known, so a site's 10.1 + 10.2 joined into 10 isn't announced again.
+    final keys = {for (final c in chapters) ...{c.key, ...c.aliases}};
     List<MergedChapter> fresh;
     final known = s.knownChapters;
     if (known != null) {
-      fresh = chapters.where((c) => !known.contains(c.key)).toList();
+      fresh = chapters
+          .where((c) => !known.contains(c.key) && !c.aliases.any(known.contains))
+          // A copy only set apart as doubtful isn't new if its site's own number was already seen.
+          .where((c) => !(c.uncertain && c.sourceKeys.any(known.contains)))
+          .toList();
       s.knownChapters = known.union(keys);
     } else {
       final weekAgo = now.subtract(const Duration(days: 7));
@@ -343,7 +358,7 @@ class LibraryStore extends ChangeNotifier {
       final existing = {for (final u in updates) u.id};
       final add = [
         for (final c in fresh)
-          if (!s.readChapters.contains(c.key))
+          if (!s.isRead(c))
             ChapterUpdate(
               seriesId: id,
               chapterKey: c.key,
