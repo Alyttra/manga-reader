@@ -2,12 +2,6 @@
 
 Mio Manga is a free manga reader. It isn't on the App Store, so the steps below install it directly. Follow the section for your device, top to bottom. Nothing else to read.
 
-Keep this link handy, you'll paste it later (iPad/iPhone only):
-
-```
-https://github.com/Alyttra/manga-reader/releases/latest/download/apps.json
-```
-
 ---
 
 # iPad or iPhone
@@ -38,7 +32,10 @@ You can unplug now. The computer isn't needed again.
 
 ## Part 4: Add and install Mio Manga
 
-12. In SideStore, tap **Sources**, then **+**, paste the link from the top of this page, and tap **Add**.
+12. In SideStore, tap **Sources**, then **+**, paste this link, and tap **Add**:
+    ```
+    https://github.com/Alyttra/manga-reader/releases/latest/download/apps.json
+    ```
 13. Open the **Mio Manga** source and tap **Free** next to Mio Manga. Wait for it to finish. (Keep LocalDevVPN connected.)
 14. Mio Manga is now on your home screen.
 
