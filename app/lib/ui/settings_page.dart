@@ -128,10 +128,22 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               SwitchListTile(
                 title: const Text('Drag sideways to scroll'),
-                subtitle: const Text('In vertical mode, dragging left or right also scrolls (left = forward)'),
+                subtitle: const Text('In vertical mode, dragging left or right also scrolls '),
                 value: st.stripSideDrag,
                 onChanged: (v) => _set((s) => s.stripSideDrag = v),
               ),
+              if (st.stripSideDrag)
+                ListTile(
+                  title: const Text('Sideways drag direction'),
+                  trailing: SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: false, label: Text('Left = forward')),
+                      ButtonSegment(value: true, label: Text('Right = forward')),
+                    ],
+                    selected: {st.stripSideDragRight},
+                    onSelectionChanged: (v) => _set((s) => s.stripSideDragRight = v.first),
+                  ),
+                ),
               ListTile(
                 title: Text('Preload ${st.preloadPages} pages ahead'),
                 trailing: _stepper(st.preloadPages, 2, 30, (v) => _set((s) => s.preloadPages = v)),

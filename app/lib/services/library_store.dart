@@ -32,6 +32,9 @@ class AppSettings {
 
   /// In vertical mode, dragging sideways also scrolls (left = forward).
   bool stripSideDrag = false;
+
+  /// Direction of the sideways drag: false = left scrolls forward, true = right scrolls forward.
+  bool stripSideDragRight = false;
   int preloadPages = 6;
   bool preloadNextChapter = true;
   int downloadAhead = 2;
@@ -105,6 +108,7 @@ class AppSettings {
     'stripWidth': stripWidth,
     'stripSensitivity': stripSensitivity,
     'stripSideDrag': stripSideDrag,
+    'stripSideDragRight': stripSideDragRight,
     'preloadPages': preloadPages,
     'preloadNextChapter': preloadNextChapter,
     'downloadAhead': downloadAhead,
@@ -143,6 +147,7 @@ class AppSettings {
     s.stripWidth = (v<num>('stripWidth'))?.toDouble() ?? s.stripWidth;
     s.stripSensitivity = ((v<num>('stripSensitivity'))?.toDouble() ?? s.stripSensitivity).clamp(1.0, 4.0);
     s.stripSideDrag = v<bool>('stripSideDrag') ?? s.stripSideDrag;
+    s.stripSideDragRight = v<bool>('stripSideDragRight') ?? s.stripSideDragRight;
     s.preloadPages = (v<num>('preloadPages'))?.toInt() ?? s.preloadPages;
     s.preloadNextChapter = v<bool>('preloadNextChapter') ?? s.preloadNextChapter;
     s.downloadAhead = (v<num>('downloadAhead'))?.toInt() ?? s.downloadAhead;

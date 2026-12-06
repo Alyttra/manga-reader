@@ -650,13 +650,14 @@ class _ReaderPageState extends State<ReaderPage> {
       onHorizontalDragUpdate: (d) {
         if (!_scroll.hasClients) return;
         final pos = _scroll.position;
-        final target = pos.pixels - d.delta.dx * store.settings.stripSensitivity;
+        final dir = store.settings.stripSideDragRight ? -1.0 : 1.0;
+        final target = pos.pixels - dir * d.delta.dx * store.settings.stripSensitivity;
         pos.jumpTo(target.clamp(pos.minScrollExtent, pos.maxScrollExtent));
       },
       onHorizontalDragEnd: (d) {
         if (!_scroll.hasClients) return;
         final pos = _scroll.position;
-        if (pos is ScrollPositionWithSingleContext) pos.goBallistic(-d.velocity.pixelsPerSecond.dx);
+        if (pos is ScrollPositionWithSingleContext) pos.goBallistic((store.settings.stripSideDragRight ? 1.0 : -1.0) * d.velocity.pixelsPerSecond.dx);
       },
       child: view,
     );
@@ -876,6 +877,22 @@ class _ReaderPageState extends State<ReaderPage> {
                     store.settingsChanged();
                     setState(() {});
                   },
+                ),
+              if (_strip && store.settings.stripSideDrag)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: false, label: Text('Left = forward')),
+                      ButtonSegment(value: true, label: Text('Right = forward')),
+                    ],
+                    selected: {store.settings.stripSideDragRight},
+                    onSelectionChanged: (v) {
+                      store.settings.stripSideDragRight = v.first;
+                      store.settingsChanged();
+                      setState(() {});
+                    },
+                  ),
                 ),
               const SizedBox(height: 6),
               // Previous and Next sit on the side that matches the swipe direction.
