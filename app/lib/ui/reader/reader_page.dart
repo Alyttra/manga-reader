@@ -12,7 +12,6 @@ import '../../services/library_jobs.dart';
 import '../../services/library_store.dart';
 import '../../services/source_quality.dart';
 import '../../sources/source.dart';
-import '../perf_badge.dart';
 import '../widgets.dart';
 import 'page_image.dart';
 
@@ -54,7 +53,6 @@ class _ReaderPageState extends State<ReaderPage> {
   bool get _strip => _layout == ReadingLayout.vertical;
   bool get _rtl => store.settings.pageDirection == PageDirection.rtl;
   bool _controls = false;
-  bool _showPerf = false;
 
   // Items before the starting chapter grow upward (strip mode) so adding a previous
   // chapter never shifts what you are looking at. _before[0] is the item just above.
@@ -78,7 +76,8 @@ class _ReaderPageState extends State<ReaderPage> {
   String? _toast;
   Timer? _toastTimer;
 
-  List<_Item> get _all => [..._before.reversed, ..._after];
+  // Swipe mode has no divider pages (they showed as a black screen between chapters).
+  List<_Item> get _all => [..._before.reversed, ..._after].where((it) => _strip || !it.isDivider).toList();
 
   double get _stripWidth => (_series?.stripWidth ?? store.settings.stripWidth).clamp(0.4, 1.0);
 
@@ -185,7 +184,7 @@ class _ReaderPageState extends State<ReaderPage> {
     try {
       final items = await _fetch(prev);
       if (!mounted) return;
-      final added = items.length + 1;
+      final added = items.length + (_strip ? 1 : 0);
       setState(() {
         _before.add(_Item.divider(prev));
         _before.addAll(items.reversed);
@@ -290,7 +289,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
   void _onPageChanged(int i) {
     _arrive(i);
-    final total = _before.length + _after.length;
+    final total = _all.length;
     if (i >= total - 4) _loadNext();
     if (i <= 1) _loadPrev();
   }
@@ -595,13 +594,6 @@ class _ReaderPageState extends State<ReaderPage> {
               ),
             if (_controls) _topBar(),
             if (_controls) _bottomBar(),
-            if (_showPerf)
-              Positioned(
-                top: _controls ? 64 : 8,
-                left: 0,
-                right: 0,
-                child: const SafeArea(bottom: false, child: Center(child: PerfBadge())),
-              ),
           ],
         ),
       ),
@@ -654,7 +646,11 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Widget _swipeView() {
     final all = _all;
-    return PageView.builder(
+    // A tiny drag-start threshold so a swipe moves the page right away.
+    final mq = MediaQuery.of(context);
+    return MediaQuery(
+      data: mq.copyWith(gestureSettings: const DeviceGestureSettings(touchSlop: 4)),
+      child: PageView.builder(
       controller: _pager,
       reverse: _rtl,
       physics: _zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
@@ -671,7 +667,7 @@ class _ReaderPageState extends State<ReaderPage> {
           child: PageImage(url: it.url, headers: it.headers, fit: BoxFit.contain),
         );
       },
-    );
+    ));
   }
 
   Widget _topBar() {
@@ -710,11 +706,6 @@ class _ReaderPageState extends State<ReaderPage> {
                     ],
                     child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: SourceBadge(from ?? ch.chosen.source)),
                   ),
-                IconButton(
-                  tooltip: 'Smoothness meter',
-                  icon: Icon(_showPerf ? Icons.speed : Icons.speed_outlined, color: _showPerf ? Colors.lightGreenAccent : null),
-                  onPressed: () => setState(() => _showPerf = !_showPerf),
-                ),
               ],
             ),
           ),
@@ -831,12 +822,18 @@ class _ZoomPageState extends State<_ZoomPage> with SingleTickerProviderStateMixi
   late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(milliseconds: 220));
   Animation<Matrix4>? _tween;
   Offset _tapAt = Offset.zero;
+  Size _size = Size.zero;
+  double _startScale = 1;
+  Offset _startFocal = Offset.zero;
+  Offset _startTrans = Offset.zero;
+
+  bool get _zoomed => _ctrl.value.getMaxScaleOnAxis() > 1.01;
 
   @override
   void initState() {
     super.initState();
     _anim.addListener(() => _ctrl.value = _tween!.value);
-    _ctrl.addListener(() => widget.onZoomChanged(_ctrl.value.getMaxScaleOnAxis() > 1.01));
+    _ctrl.addListener(() => widget.onZoomChanged(_zoomed));
   }
 
   @override
@@ -847,9 +844,8 @@ class _ZoomPageState extends State<_ZoomPage> with SingleTickerProviderStateMixi
   }
 
   void _doubleTap() {
-    final zoomed = _ctrl.value.getMaxScaleOnAxis() > 1.01;
     const scale = 2.5;
-    final target = zoomed
+    final target = _zoomed
         ? Matrix4.identity()
         : (Matrix4.identity()
             ..translateByDouble(-_tapAt.dx * (scale - 1), -_tapAt.dy * (scale - 1), 0, 1)
@@ -858,18 +854,79 @@ class _ZoomPageState extends State<_ZoomPage> with SingleTickerProviderStateMixi
     _anim.forward(from: 0);
   }
 
+  void _scaleStart(ScaleStartDetails d) {
+    _anim.stop();
+    final m = _ctrl.value;
+    _startScale = m.getMaxScaleOnAxis();
+    _startTrans = Offset(m.storage[12], m.storage[13]);
+    _startFocal = d.localFocalPoint;
+  }
+
+  void _scaleUpdate(ScaleUpdateDetails d) {
+    final s = (_startScale * d.scale).clamp(1.0, 5.0);
+    final content = (_startFocal - _startTrans) / _startScale;
+    var t = d.localFocalPoint - content * s;
+    t = Offset(t.dx.clamp(_size.width * (1 - s), 0.0), t.dy.clamp(_size.height * (1 - s), 0.0));
+    _ctrl.value = Matrix4.identity()
+      ..translateByDouble(t.dx, t.dy, 0, 1)
+      ..scaleByDouble(s, s, 1, 1);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onDoubleTapDown: (d) => _tapAt = d.localPosition,
-      onDoubleTap: _doubleTap,
-      child: InteractiveViewer(
-        transformationController: _ctrl,
-        minScale: 1,
-        maxScale: 5,
-        child: SizedBox.expand(child: widget.child),
+    // Our own pinch/pan recogniser instead of InteractiveViewer: a one-finger drag is left to the
+    // page swiper unless the page is already zoomed, so no swipe is stolen or dropped.
+    return RawGestureDetector(
+      gestures: {
+        _PinchRecognizer: GestureRecognizerFactoryWithHandlers<_PinchRecognizer>(
+          () => _PinchRecognizer(() => _zoomed),
+          (r) => r
+            ..onStart = _scaleStart
+            ..onUpdate = _scaleUpdate,
+        ),
+        DoubleTapGestureRecognizer: GestureRecognizerFactoryWithHandlers<DoubleTapGestureRecognizer>(
+          DoubleTapGestureRecognizer.new,
+          (r) => r
+            ..onDoubleTapDown = ((d) => _tapAt = d.localPosition)
+            ..onDoubleTap = _doubleTap,
+        ),
+      },
+      child: LayoutBuilder(
+        builder: (context, c) {
+          _size = c.biggest;
+          return ClipRect(
+            child: ValueListenableBuilder<Matrix4>(
+              valueListenable: _ctrl,
+              builder: (context, m, child) => Transform(transform: m, child: child),
+              child: SizedBox.expand(child: widget.child),
+            ),
+          );
+        },
       ),
     );
+  }
+}
+
+/// Scale recogniser that ignores single-finger drags unless the page is zoomed.
+class _PinchRecognizer extends ScaleGestureRecognizer {
+  _PinchRecognizer(this.isZoomed);
+  final bool Function() isZoomed;
+  int _down = 0;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    _down++;
+    super.addAllowedPointer(event);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _down = (_down - 1).clamp(0, 99);
+    } else if (event is PointerMoveEvent && _down < 2 && !isZoomed()) {
+      return;
+    }
+    super.handleEvent(event);
   }
 }
 

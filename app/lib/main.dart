@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'core/frame_stats.dart';
 import 'core/kv.dart';
 import 'services/backup.dart';
 import 'services/history_store.dart';
@@ -31,7 +30,6 @@ Future<void> main() async {
   PaintingBinding.instance.imageCache
     ..maximumSizeBytes = 250 << 20
     ..maximumSize = 400;
-  FrameStats.instance;
   await KV.init();
   await LibraryStore.instance.load();
   await HistoryStore.instance.load();
