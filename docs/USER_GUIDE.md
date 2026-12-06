@@ -14,10 +14,10 @@ A quick tour of what the app does, with the parts that are different from other 
 
 - Type a name to search, or leave it empty and browse with **tags**.
 - Tap a tag once to **include** it, tap again to **exclude** it, a third time to clear it. Tags from all your sites are merged, so "Action" is one tag, not one per site.
-- Filter by **content level** (Safe, Ecchi, Mature, R18), by **original language** (Japanese, Korean, Chinese, other), and sort by **MyAnimeList score**.
+- Sort by **MyAnimeList score**.
 - Save your favourite combinations as a **preset** and reuse them.
 - A small **?** on a card means the app isn't certain about that title's tags or content level. Tap it to see why.
-- **For you** (recommendations) suggests titles based on what you've saved and read.
+- **For you** (recommendations) suggests titles based on what you've saved and read. (This feature currently has a heavy bias for popular titles and is very unlikely to show you anything you haven't heard of. It will be fixed soon).
 
 ## Key Features
 
