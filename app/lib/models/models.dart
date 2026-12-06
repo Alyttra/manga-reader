@@ -91,6 +91,8 @@ class SourceChapter {
     this.title,
     this.group,
     this.date,
+    this.parts,
+    this.note,
   });
 
   final SourceID source;
@@ -101,7 +103,26 @@ class SourceChapter {
   final String? group;
   final DateTime? date;
 
-  String get id => '$source:$ref';
+  /// Set when this copy is a site's split chapter joined back together (10.1 + 10.2 → 10).
+  /// The reader loads every part in order. Never saved: merging rebuilds it each time.
+  final List<SourceChapter>? parts;
+
+  /// Why the merger renumbered or joined this copy, shown in the chapter's "Read from" sheet.
+  final String? note;
+
+  String get id => parts == null ? '$source:$ref' : '$source:${parts!.map((p) => p.ref).join('+')}';
+
+  SourceChapter copyWith({double? number, List<SourceChapter>? parts, String? note}) => SourceChapter(
+    source: source,
+    ref: ref,
+    number: number ?? this.number,
+    volume: volume,
+    title: title,
+    group: group,
+    date: date,
+    parts: parts ?? this.parts,
+    note: note ?? this.note,
+  );
 
   /// Key used to line up the same chapter across sources.
   String get mergeKey {
@@ -276,6 +297,10 @@ class Series {
     originalLanguage ??= m.originalLanguage;
   }
 
+  /// Read under this chapter's key or, for a joined split chapter, every part read.
+  bool isRead(MergedChapter c) =>
+      readChapters.contains(c.key) || (c.aliases.isNotEmpty && c.aliases.every(readChapters.contains));
+
   int get unreadCount => (chapterCount - readChapters.length).clamp(0, 1 << 30);
 
   /// Manhwa, manhua and webtoons start in vertical scroll; everything else starts in swipe.
@@ -421,9 +446,30 @@ class ChapterUpdate {
 
 /// Chapter shown in the app: the same chapter from every source that has it.
 class MergedChapter {
-  MergedChapter({required this.key, this.number, required this.options});
+  MergedChapter({
+    required this.key,
+    this.number,
+    required this.options,
+    this.aliases = const {},
+    this.doubts = const [],
+    this.sourceKeys = const {},
+  });
   final String key;
   final double? number;
+
+  /// Keys this chapter was saved under before merging changed (e.g. 10.1 and 10.2 once they are
+  /// joined into 10), so read marks and "new chapter" checks carry over.
+  final Set<String> aliases;
+
+  /// Why this entry might be a duplicate or out of place. Doubtful entries are shown, never hidden.
+  final List<String> doubts;
+  bool get uncertain => doubts.isNotEmpty;
+
+  /// The keys each site's copy would have had before merging; lets Updates recognise a copy
+  /// that was only moved apart as doubtful, instead of calling it new.
+  final Set<String> sourceKeys;
+
+  bool matchesKey(String? k) => k != null && (k == key || aliases.contains(k));
 
   /// All versions, best first. The first one is what the reader opens.
   final List<SourceChapter> options;

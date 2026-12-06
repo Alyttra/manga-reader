@@ -117,14 +117,14 @@ class _SeriesPageState extends State<SeriesPage> {
   (String, int, int)? _continueTarget(Series s, List<MergedChapter> chapters) {
     if (chapters.isEmpty) return null;
     final key = s.lastChapterKey;
-    final i = key == null ? -1 : chapters.indexWhere((c) => c.key == key);
+    final i = key == null ? -1 : chapters.indexWhere((c) => c.matchesKey(key));
     if (i >= 0) {
-      final finished = s.lastPageCount != null ? s.lastPageIndex >= s.lastPageCount! - 1 : s.readChapters.contains(key);
+      final finished = s.lastPageCount != null ? s.lastPageIndex >= s.lastPageCount! - 1 : s.isRead(chapters[i]);
       if (finished && i + 1 < chapters.length) return ('Continue: ${chapters[i + 1].displayTitle}', i + 1, 0);
       final page = s.lastPageIndex > 0 ? ', page ${s.lastPageIndex + 1}' : '';
       return ('Continue: ${chapters[i].displayTitle}$page', i, s.lastPageIndex);
     }
-    final first = chapters.indexWhere((c) => !s.readChapters.contains(c.key));
+    final first = chapters.indexWhere((c) => !s.isRead(c));
     return ('Start reading', first < 0 ? 0 : first, 0);
   }
 
@@ -197,7 +197,7 @@ class _SeriesPageState extends State<SeriesPage> {
   Widget _header(Series s, List<MergedChapter> chapters) {
     final cs = Theme.of(context).colorScheme;
     final target = _continueTarget(s, chapters);
-    final unread = chapters.where((c) => !s.readChapters.contains(c.key)).length;
+    final unread = chapters.where((c) => !s.isRead(c)).length;
     final inFolders = store.folders.where((f) => f.seriesIds.contains(s.id)).length;
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -486,7 +486,7 @@ class _SeriesPageState extends State<SeriesPage> {
 
   Widget _chapterRow(Series s, MergedChapter ch, int index, List<MergedChapter> all) {
     final cs = Theme.of(context).colorScheme;
-    final read = s.readChapters.contains(ch.key);
+    final read = s.isRead(ch);
     final date = ch.chosen.date;
     return ListTile(
       title: Text(
@@ -499,16 +499,22 @@ class _SeriesPageState extends State<SeriesPage> {
         spacing: 6,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
+          if (ch.uncertain)
+            Tooltip(
+              message: 'Might be a duplicate or misnumbered. Long-press for details.',
+              child: Icon(Icons.help_outline, size: 16, color: cs.tertiary),
+            ),
           SourceBadge(ch.chosen.source),
           if (ch.sources.length > 1) Text('+${ch.sources.length - 1}', style: const TextStyle(fontSize: 11)),
+          if (ch.chosen.parts != null) Text('${ch.chosen.parts!.length} parts', style: const TextStyle(fontSize: 12)),
           if (ch.chosen.group != null) Text(ch.chosen.group!, style: const TextStyle(fontSize: 12)),
           if (date != null) Text('${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}', style: const TextStyle(fontSize: 12)),
-          if (s.lastChapterKey == ch.key && s.lastPageIndex > 0)
+          if (ch.matchesKey(s.lastChapterKey) && s.lastPageIndex > 0)
             Text('Page ${s.lastPageIndex + 1}', style: TextStyle(fontSize: 12, color: cs.primary)),
         ],
       ),
       trailing: _downloadIndicator(s, ch),
-      onTap: () => _open(index, s.lastChapterKey == ch.key ? s.lastPageIndex : 0),
+      onTap: () => _open(index, ch.matchesKey(s.lastChapterKey) ? s.lastPageIndex : 0),
       onLongPress: () => _chapterMenu(s, ch, index, all),
     );
   }
@@ -529,7 +535,7 @@ class _SeriesPageState extends State<SeriesPage> {
   }
 
   Future<void> _chapterMenu(Series s, MergedChapter ch, int index, List<MergedChapter> all) async {
-    final read = s.readChapters.contains(ch.key);
+    final read = s.isRead(ch);
     final downloaded = downloads.isDownloaded(s.id, ch.key);
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -539,11 +545,19 @@ class _SeriesPageState extends State<SeriesPage> {
           shrinkWrap: true,
           children: [
             Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 4), child: Text(ch.displayTitle, style: Theme.of(context).textTheme.titleMedium)),
+            for (final d in ch.doubts)
+              ListTile(dense: true, leading: const Icon(Icons.help_outline), title: Text(d)),
+            if (ch.sources.length == 1 && ch.chosen.note != null)
+              ListTile(dense: true, leading: SourceBadge(ch.chosen.source), title: Text(ch.chosen.note!)),
             if (ch.sources.length > 1) ...[
               const Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, 0), child: Text('Read from', style: TextStyle(fontWeight: FontWeight.w600))),
               for (final src in ch.sources)
                 ListTile(
                   leading: SourceBadge(src),
+                  subtitle: switch (ch.options.firstWhere((o) => o.source == src).note) {
+                    final String n => Text(n),
+                    _ => null,
+                  },
                   trailing: src == ch.chosen.source ? const Icon(Icons.check) : null,
                   onTap: () => Navigator.pop(context, 'src:$src'),
                 ),
@@ -577,7 +591,7 @@ class _SeriesPageState extends State<SeriesPage> {
     if (action.startsWith('src:')) {
       store.prefer(action.substring(4), ch.key, s.id);
     } else if (action == 'toggle') {
-      store.toggleRead(s.id, ch.key);
+      store.setRead(s.id, ch, !read);
     } else if (action == 'upto') {
       store.markReadThrough(s.id, all, index);
     } else if (action == 'delete') {
