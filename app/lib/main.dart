@@ -9,6 +9,7 @@ import 'core/kv.dart';
 import 'services/backup.dart';
 import 'services/library_jobs.dart';
 import 'services/library_store.dart';
+import 'services/manual_import.dart';
 import 'ui/library_page.dart';
 import 'ui/search_page.dart';
 import 'ui/settings_page.dart';
@@ -75,6 +76,7 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     LibraryUpdater.instance.checkIfStale();
+    ManualImport.instance.resumePending();
   }
 
   @override
