@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/models.dart';
@@ -32,6 +33,16 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   /// Starts every site's search at once and shows each site's hits as they arrive.
+  Timer? _typing;
+
+  /// Search as the user types, after a short pause.
+  void _typed() {
+    _typing?.cancel();
+    _typing = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) _run();
+    });
+  }
+
   void _run() {
     final q = _query.text.trim();
     if (q.isEmpty) return;
@@ -94,6 +105,7 @@ class _SearchPageState extends State<SearchPage> {
               controller: _query,
               hintText: 'Title',
               leading: const Icon(Icons.search),
+              onChanged: (_) => _typed(),
               onSubmitted: (_) => _run(),
               textInputAction: TextInputAction.search,
             ),

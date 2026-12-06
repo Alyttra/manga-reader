@@ -418,10 +418,12 @@ class _ReaderPageState extends State<ReaderPage> {
   void _downloadAhead() {
     final s = store.series[widget.seriesId];
     final n = store.settings.downloadAhead;
-    if (s == null || !s.inLibrary || n <= 0) return;
+    if (s == null) return;
     final c = _lastChapterSeen < 0 ? widget.start : _lastChapterSeen;
+    DownloadManager.instance.pruneAuto(widget.seriesId, _chapters, c);
+    if (!s.inLibrary || n <= 0) return;
     final upcoming = _chapters.skip(c + 1).take(n).toList();
-    if (upcoming.isNotEmpty) DownloadManager.instance.enqueue(s, upcoming);
+    if (upcoming.isNotEmpty) DownloadManager.instance.enqueue(s, upcoming, auto: true);
   }
 
   void _showToast(String text) {
