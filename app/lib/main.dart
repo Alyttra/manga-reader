@@ -11,6 +11,7 @@ import 'services/history_store.dart';
 import 'services/library_jobs.dart';
 import 'services/library_store.dart';
 import 'services/manual_import.dart';
+import 'services/sync.dart';
 import 'ui/library_page.dart';
 import 'ui/search_page.dart';
 import 'ui/settings_page.dart';
@@ -46,6 +47,7 @@ Future<void> main() async {
   );
   await DownloadManager.instance.init();
   Backup.start();
+  Sync.instance.start();
   runApp(const MioApp());
 }
 

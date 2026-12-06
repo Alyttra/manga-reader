@@ -63,7 +63,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build APK
-        run: flutter build apk --release --build-name "$VERSION" --build-number "${{ github.run_number }}"
+        run: flutter build apk --release --dart-define-from-file=firebase.json --build-name "$VERSION" --build-number "${{ github.run_number }}"
 
       - name: Check APK
         run: |
@@ -98,8 +98,22 @@ jobs:
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       - run: flutter pub get
 
+      - name: Google sign-in return URL
+        # Google sign-in reopens the app through a URL scheme made from the iOS client ID.
+        run: |
+          CID=$(python3 -c "import json; print(json.load(open('firebase.json')).get('GOOGLE_IOS_CLIENT_ID', ''))")
+          if [ -z "$CID" ]; then echo "No iOS client ID yet: Google sign-in stays hidden on iPad."; exit 0; fi
+          SCHEME=$(echo "$CID" | awk -F. '{for (i=NF; i>0; i--) printf "%s%s", $i, (i>1 ? "." : "")}')
+          PL=ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$PL" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" -c "Add :CFBundleURLTypes:0 dict" \
+            -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string $SCHEME" "$PL"
+          /usr/libexec/PlistBuddy -c "Delete :GIDClientID" "$PL" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :GIDClientID string $CID" "$PL"
+          echo "URL scheme: $SCHEME"
+
       - name: Build (unsigned)
-        run: flutter build ios --release --no-codesign --build-name "$VERSION" --build-number "$IOS_BUILD"
+        run: flutter build ios --release --no-codesign --dart-define-from-file=firebase.json --build-name "$VERSION" --build-number "$IOS_BUILD"
 
       - name: Package IPA
         run: |

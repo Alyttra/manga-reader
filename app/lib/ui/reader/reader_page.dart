@@ -402,7 +402,7 @@ class _ReaderPageState extends State<ReaderPage> {
       s.lastPageIndex = it.isDivider ? 0 : page;
       s.lastPageCount = it.isDivider ? 1 : count;
       s.lastRead = DateTime.now();
-      if (finished) s.readChapters.add(key);
+      if (finished && s.readChapters.add(key)) store.markRead(widget.seriesId, key, true);
     });
   }
 
@@ -411,6 +411,7 @@ class _ReaderPageState extends State<ReaderPage> {
     final key = _chapters[c].key;
     if (store.series[widget.seriesId]?.readChapters.contains(key) == true) return;
     store.mutate(widget.seriesId, (s) => s.readChapters.add(key));
+    store.markRead(widget.seriesId, key, true);
   }
 
   /// Keeps the next few chapters of saved manga downloaded for offline reading.
