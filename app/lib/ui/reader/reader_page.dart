@@ -16,6 +16,25 @@ import '../../sources/source.dart';
 import '../widgets.dart';
 import 'page_image.dart';
 
+/// Bouncing scroll physics with a sensitivity multiplier: a finger drag and a fling both
+/// travel [sensitivity] times as far, so long manhwa strips need less finger movement.
+class _SensitivePhysics extends BouncingScrollPhysics {
+  const _SensitivePhysics({required this.sensitivity, super.parent});
+  final double sensitivity;
+
+  @override
+  _SensitivePhysics applyTo(ScrollPhysics? ancestor) =>
+      _SensitivePhysics(sensitivity: sensitivity, parent: buildParent(ancestor));
+
+  @override
+  double applyPhysicsToUserOffset(ScrollMetrics position, double offset) =>
+      super.applyPhysicsToUserOffset(position, offset * sensitivity);
+
+  @override
+  Simulation? createBallisticSimulation(ScrollMetrics position, double velocity) =>
+      super.createBallisticSimulation(position, velocity * sensitivity);
+}
+
 /// One entry in the reader: a page, or the divider after a chapter.
 class _Item {
   _Item.page(this.chapter, PageRef p, this.pageIndex, this.pageCount) : page = p, isDivider = false;
@@ -54,6 +73,9 @@ class _ReaderPageState extends State<ReaderPage> {
   bool get _strip => _layout == ReadingLayout.vertical;
   bool get _rtl => store.settings.pageDirection == PageDirection.rtl;
   bool _controls = false;
+  DateTime _lastScrollAt = DateTime(2000);
+  bool _caughtScroll = false; // this touch stopped a moving scroll
+
 
   // Items before the starting chapter grow upward (strip mode) so adding a previous
   // chapter never shifts what you are looking at. _before[0] is the item just above.
@@ -271,6 +293,7 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   void _onStripScroll() {
+    _lastScrollAt = DateTime.now();
     if (!_scroll.hasClients || _after.isEmpty) return;
     final pos = _scroll.position;
     final width = _pageWidth;
@@ -513,6 +536,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
   /// In swipe mode, a tap near the left or right edge turns the page; any tap hides the controls.
   void _onTapUp(TapUpDetails d) {
+    if (_caughtScroll) return; // a tap that only stopped a moving scroll does nothing
     if (_controls) {
       setState(() => _controls = false);
       return;
@@ -525,6 +549,19 @@ class _ReaderPageState extends State<ReaderPage> {
     final forward = _rtl ? leftSide : !leftSide;
     final target = (_current + (forward ? 1 : -1)).clamp(0, _all.length - 1);
     _pager!.animateToPage(target, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+  }
+
+  /// Press-and-hold toggles the controls, but only near the centre, and never when the touch
+  /// began by catching a moving scroll.
+  void _onLongPress(LongPressStartDetails d) {
+    if (_caughtScroll) return;
+    if (!_controls) {
+      final size = MediaQuery.sizeOf(context);
+      final x = d.globalPosition.dx / size.width, y = d.globalPosition.dy / size.height;
+      if (x < 0.22 || x > 0.78 || y < 0.2 || y > 0.8) return;
+    }
+    HapticFeedback.selectionClick();
+    setState(() => _controls = !_controls);
   }
 
   // ---- UI ----
@@ -569,13 +606,13 @@ class _ReaderPageState extends State<ReaderPage> {
     }
     return Scaffold(
       backgroundColor: Colors.black,
-      body: GestureDetector(
+      body: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => _caughtScroll = DateTime.now().difference(_lastScrollAt) < const Duration(milliseconds: 150),
+        child: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTapUp: _onTapUp,
-        onLongPress: () {
-          HapticFeedback.selectionClick();
-          setState(() => _controls = !_controls);
-        },
+        onLongPressStart: _onLongPress,
         child: Stack(
           children: [
             Positioned.fill(child: body),
@@ -599,6 +636,7 @@ class _ReaderPageState extends State<ReaderPage> {
             if (_controls) _bottomBar(),
           ],
         ),
+        ),
       ),
     );
   }
@@ -608,7 +646,7 @@ class _ReaderPageState extends State<ReaderPage> {
       controller: _scroll,
       center: _centerKey,
       scrollCacheExtent: const ScrollCacheExtent.viewport(3),
-      physics: const BouncingScrollPhysics(),
+      physics: _SensitivePhysics(sensitivity: store.settings.stripSensitivity),
       slivers: [
         SliverList(
           delegate: SliverChildBuilderDelegate((context, i) => _stripItem(_before[i], growsUp: true), childCount: _before.length),
@@ -734,7 +772,8 @@ class _ReaderPageState extends State<ReaderPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(_positionLabel, textAlign: TextAlign.center),
-              const SizedBox(height: 10),
+              _progressBar(),
+              const SizedBox(height: 4),
               Wrap(
                 alignment: WrapAlignment.center,
                 spacing: 10,
@@ -785,6 +824,26 @@ class _ReaderPageState extends State<ReaderPage> {
                     Text('${(_stripWidth * 100).round()}%', style: const TextStyle(fontSize: 12)),
                   ],
                 ),
+              if (_strip)
+                Row(
+                  children: [
+                    const Text('Speed', style: TextStyle(fontSize: 12)),
+                    Expanded(
+                      child: Slider(
+                        value: store.settings.stripSensitivity,
+                        min: 1.0,
+                        max: 4.0,
+                        divisions: 30,
+                        onChanged: (v) {
+                          store.settings.stripSensitivity = (v * 10).round() / 10;
+                          store.settingsChanged();
+                          setState(() {});
+                        },
+                      ),
+                    ),
+                    Text('${store.settings.stripSensitivity.toStringAsFixed(1)}x', style: const TextStyle(fontSize: 12)),
+                  ],
+                ),
               const SizedBox(height: 6),
               // Previous and Next sit on the side that matches the swipe direction.
               Row(
@@ -796,6 +855,43 @@ class _ReaderPageState extends State<ReaderPage> {
         ),
       ),
     );
+  }
+
+  /// Chapter progress: drag or tap to jump to any page of the chapter you are in.
+  Widget _progressBar() {
+    final all = _all;
+    if (all.isEmpty || _current >= all.length) return const SizedBox.shrink();
+    final c = _currentChapter;
+    final pages = <int>[]; // combined-list index of each page of this chapter, in order
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].chapter == c && !all[i].isDivider) pages.add(i);
+    }
+    if (pages.length < 2) return const SizedBox.shrink();
+    final cur = all[_current];
+    final pos = cur.isDivider ? (cur.chapter == c ? pages.length - 1 : 0) : cur.pageIndex.clamp(0, pages.length - 1);
+    final slider = Row(
+      children: [
+        Text('${pos + 1}', style: const TextStyle(fontSize: 12)),
+        Expanded(
+          child: Slider(
+            value: pos.toDouble(),
+            min: 0,
+            max: (pages.length - 1).toDouble(),
+            divisions: pages.length - 1,
+            onChanged: (v) {
+              final target = pages[v.round().clamp(0, pages.length - 1)];
+              if (target != _current) {
+                _jumpTo(target);
+                setState(() {});
+              }
+            },
+          ),
+        ),
+        Text('${pages.length}', style: const TextStyle(fontSize: 12)),
+      ],
+    );
+    // Right-to-left swiping runs the bar from right to left too.
+    return !_strip && _rtl ? Directionality(textDirection: TextDirection.rtl, child: slider) : slider;
   }
 
   Widget _chapterButton(String label, bool enabled, VoidCallback onTap, {required bool pointsLeft}) {
