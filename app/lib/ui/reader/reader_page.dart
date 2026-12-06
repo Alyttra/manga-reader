@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/physics.dart' show Simulation;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -832,9 +831,9 @@ class _ReaderPageState extends State<ReaderPage> {
                     Expanded(
                       child: Slider(
                         value: store.settings.stripSensitivity,
-                        min: 0.5,
+                        min: 1.0,
                         max: 4.0,
-                        divisions: 35,
+                        divisions: 30,
                         onChanged: (v) {
                           store.settings.stripSensitivity = (v * 10).round() / 10;
                           store.settingsChanged();

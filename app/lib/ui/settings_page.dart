@@ -120,9 +120,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: Text('Vertical scroll sensitivity: ${st.stripSensitivity.toStringAsFixed(1)}x'),
                 subtitle: Slider(
                   value: st.stripSensitivity,
-                  min: 0.5,
+                  min: 1.0,
                   max: 4.0,
-                  divisions: 35,
+                  divisions: 30,
                   onChanged: (v) => _set((s) => s.stripSensitivity = (v * 10).round() / 10),
                 ),
               ),
