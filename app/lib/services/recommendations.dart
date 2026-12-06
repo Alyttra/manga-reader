@@ -57,7 +57,7 @@ class Taste {
       var base = switch (s.readStatus) {
         ReadStatus.reading || ReadStatus.read => 1.0,
         ReadStatus.dropped => -1.0,
-        null => 0.0,
+        ReadStatus.planning || null => 0.0,
       };
       if (base == 0) continue;
       if (s.lastRead != null && t.difference(s.lastRead!).inDays < recentDays) base *= 1.5;

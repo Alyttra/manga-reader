@@ -9,7 +9,7 @@ import 'history_page.dart';
 import 'series_page.dart';
 import 'widgets.dart';
 
-/// Saved titles: All / Reading / Read / Dropped / your folders, genre filter, sort, search.
+/// Saved titles: All / Reading / Read / Dropped / Planning to Read / your folders, genre filter, sort, search.
 class LibraryPage extends StatefulWidget {
   const LibraryPage({super.key});
   @override
