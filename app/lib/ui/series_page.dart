@@ -1,0 +1,698 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../core/http.dart';
+import '../models/models.dart';
+import '../services/chapter_service.dart';
+import '../services/library_jobs.dart';
+import '../services/library_store.dart';
+import '../services/mal.dart';
+import '../services/tags.dart';
+import '../sources/source.dart';
+import 'author_page.dart';
+import 'reader/reader_page.dart';
+import 'widgets.dart';
+
+/// One manga: its sources, chapters (merged across sites), status, folders and downloads.
+class SeriesPage extends StatefulWidget {
+  const SeriesPage({super.key, required this.seriesId, this.autoContinue = false});
+  final String seriesId;
+
+  /// Opens the reader where you left off as soon as chapters are known (Library › Continue reading).
+  final bool autoContinue;
+
+  @override
+  State<SeriesPage> createState() => _SeriesPageState();
+}
+
+class _SeriesPageState extends State<SeriesPage> {
+  final store = LibraryStore.instance;
+  final downloads = DownloadManager.instance;
+  Map<SourceID, List<SourceChapter>> _lists = {};
+  Map<SourceID, String> _failures = {};
+  bool _loading = false;
+  String _step = '';
+  bool _newestFirst = true;
+  bool _fullSummary = false;
+  bool _autoContinued = false;
+  List<MergedChapter> _chapters = [];
+
+  Series? get _s => store.series[widget.seriesId];
+
+  @override
+  void initState() {
+    super.initState();
+    store.addListener(_remerge);
+    _start();
+  }
+
+  @override
+  void dispose() {
+    store.removeListener(_remerge);
+    super.dispose();
+  }
+
+  void _remerge() {
+    final s = _s;
+    if (s == null || !mounted) return;
+    setState(() => _chapters = ChapterService.merge(_lists, store.sourceOrder(s), s.chapterOverrides));
+  }
+
+  Future<void> _start() async {
+    // Cached lists first, so the page is instant; then refresh in the background.
+    final cached = await ChapterCache.read(widget.seriesId);
+    if (cached != null && mounted) {
+      _lists = cached;
+      _remerge();
+      _maybeAutoContinue();
+    }
+    await _load();
+  }
+
+  void _maybeAutoContinue() {
+    if (!widget.autoContinue || _autoContinued || _chapters.isEmpty) return;
+    final t = _continueTarget(_s!, _chapters);
+    if (t == null) return;
+    _autoContinued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _open(t.$2, t.$3));
+  }
+
+  Future<void> _load({bool linkOthers = true}) async {
+    final s = _s;
+    if (s == null || _loading) return;
+    setState(() => _loading = true);
+    final order = store.settings.enabledOrder;
+    if (linkOthers) {
+      final missing = order.where((id) => s.link(id) == null).length;
+      if (missing > 0) {
+        setState(() => _step = 'Looking for this manga on $missing other sites…');
+        final found = await ChapterService.findOnOtherSources(s, order);
+        if (found.isNotEmpty) {
+          store.mutate(widget.seriesId, (s) {
+            for (final m in found) {
+              s.setLink(m);
+            }
+          });
+        }
+      }
+    }
+    final current = _s;
+    if (current == null || !mounted) return;
+    setState(() => _step = 'Loading chapters from ${current.links.length} site${current.links.length == 1 ? '' : 's'}…');
+    final (lists, failures) = await ChapterService.fetchChapters(current, order);
+    if (!mounted) return;
+    // A site that failed this time keeps its last good list.
+    final merged = {..._lists, ...lists}..removeWhere((k, _) => current.link(k) == null);
+    _lists = merged;
+    _failures = failures;
+    _remerge();
+    if (lists.isNotEmpty) await ChapterCache.write(widget.seriesId, merged);
+    store.ingest(_chapters, widget.seriesId);
+    store.markUpdatesSeen(widget.seriesId);
+    setState(() => _loading = false);
+    _maybeAutoContinue();
+    if (_s?.inLibrary == true) LibraryUpdater.instance.fillGenresFor(widget.seriesId);
+  }
+
+  /// Exactly where you stopped: same chapter and page. Moves on only when that chapter was finished.
+  (String, int, int)? _continueTarget(Series s, List<MergedChapter> chapters) {
+    if (chapters.isEmpty) return null;
+    final key = s.lastChapterKey;
+    final i = key == null ? -1 : chapters.indexWhere((c) => c.key == key);
+    if (i >= 0) {
+      final finished = s.lastPageCount != null ? s.lastPageIndex >= s.lastPageCount! - 1 : s.readChapters.contains(key);
+      if (finished && i + 1 < chapters.length) return ('Continue: ${chapters[i + 1].displayTitle}', i + 1, 0);
+      final page = s.lastPageIndex > 0 ? ', page ${s.lastPageIndex + 1}' : '';
+      return ('Continue: ${chapters[i].displayTitle}$page', i, s.lastPageIndex);
+    }
+    final first = chapters.indexWhere((c) => !s.readChapters.contains(c.key));
+    return ('Start reading', first < 0 ? 0 : first, 0);
+  }
+
+  void _open(int index, int page) {
+    Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute(
+        builder: (_) => ReaderPage(seriesId: widget.seriesId, chapters: _chapters, start: index, startPage: page),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([downloads]),
+      builder: (context, _) {
+        final s = _s;
+        if (s == null) return const Scaffold(body: EmptyState(icon: Icons.help_outline, title: 'Manga not found'));
+        final chapters = _chapters;
+        final shown = _newestFirst ? List.generate(chapters.length, (i) => chapters.length - 1 - i) : List.generate(chapters.length, (i) => i);
+        return Scaffold(
+          appBar: AppBar(title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          body: RefreshIndicator(
+            onRefresh: _load,
+            child: CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(child: _header(s, chapters)),
+                SliverToBoxAdapter(child: _sources(s)),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+                    child: Row(
+                      children: [
+                        Text('${chapters.length} chapters', style: Theme.of(context).textTheme.titleMedium),
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () => setState(() => _newestFirst = !_newestFirst),
+                          child: Text(_newestFirst ? 'Newest first' : 'Oldest first'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (_loading)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      child: Row(
+                        children: [
+                          const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                          const SizedBox(width: 10),
+                          Expanded(child: Text(_step, style: TextStyle(color: Theme.of(context).colorScheme.outline))),
+                        ],
+                      ),
+                    ),
+                  ),
+                SliverList.builder(
+                  itemCount: shown.length,
+                  itemBuilder: (context, i) => _chapterRow(s, chapters[shown[i]], shown[i], chapters),
+                ),
+                const SliverToBoxAdapter(child: SizedBox(height: 40)),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _header(Series s, List<MergedChapter> chapters) {
+    final cs = Theme.of(context).colorScheme;
+    final target = _continueTarget(s, chapters);
+    final unread = chapters.where((c) => !s.readChapters.contains(c.key)).length;
+    final inFolders = store.folders.where((f) => f.seriesIds.contains(s.id)).length;
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(width: 140, child: CoverImage(url: s.coverUrl, source: s.coverSource)),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(s.title, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 6),
+                    MalScoreBadge(title: s.title, altTitles: s.altTitles, malId: s.malId, level: ContentRating.of(s.links)),
+                    ListenableBuilder(
+                      listenable: MalRatings.instance,
+                      builder: (context, _) {
+                        final p = MalRatings.instance.score(s.title) == null ? MalRatings.instance.problem(s.title) : null;
+                        return p == null ? const SizedBox.shrink() : Text(p, style: TextStyle(fontSize: 11, color: cs.outline));
+                      },
+                    ),
+                    const SizedBox(height: 6),
+                    if (s.authors.isNotEmpty)
+                      Wrap(
+                        spacing: 4,
+                        children: [
+                          for (final a in s.authors)
+                            ActionChip(
+                              avatar: const Icon(Icons.person_outline, size: 16),
+                              label: Text(a),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AuthorPage(name: a))),
+                            ),
+                        ],
+                      ),
+                    if (s.status != null) Text(s.status!, style: TextStyle(fontSize: 12, color: cs.outline)),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          style: s.inLibrary ? FilledButton.styleFrom(backgroundColor: Colors.green) : null,
+                          onPressed: () {
+                            if (s.inLibrary) {
+                              store.remove(s.id);
+                            } else {
+                              store.addToLibrary(s.id);
+                              LibraryUpdater.instance.fillGenresFor(s.id);
+                            }
+                          },
+                          icon: Icon(s.inLibrary ? Icons.check : Icons.add),
+                          label: Text(s.inLibrary ? 'In Library' : 'Add to Library'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => _statusMenu(s),
+                          icon: Icon(statusIcon(s.readStatus), color: s.readStatus == null ? null : statusColor(s.readStatus!)),
+                          label: Text(s.readStatus?.label ?? 'Set status'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => folderMenu(context, s.id),
+                          icon: const Icon(Icons.folder_outlined),
+                          label: Text(inFolders == 0 ? 'Folders' : 'In $inFolders folder${inFolders == 1 ? '' : 's'}'),
+                        ),
+                      ],
+                    ),
+                    if (target != null) ...[
+                      const SizedBox(height: 8),
+                      FilledButton.icon(
+                        onPressed: () => _open(target.$2, target.$3),
+                        icon: const Icon(Icons.menu_book),
+                        label: Text(target.$1, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (s.genres.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final g in s.genres)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(color: cs.surfaceContainerHighest, borderRadius: BorderRadius.circular(20)),
+                    child: Text(g, style: const TextStyle(fontSize: 12)),
+                  ),
+              ],
+            ),
+          ],
+          if ((s.summary ?? '').isNotEmpty) ...[
+            const SizedBox(height: 12),
+            GestureDetector(
+              onTap: () => setState(() => _fullSummary = !_fullSummary),
+              child: Text(s.summary!, maxLines: _fullSummary ? null : 4, overflow: _fullSummary ? null : TextOverflow.ellipsis),
+            ),
+          ],
+          const SizedBox(height: 14),
+          SegmentedButton<ReadingLayout>(
+            segments: const [
+              ButtonSegment(value: ReadingLayout.paged, icon: Icon(Icons.auto_stories_outlined), label: Text('Swipe pages')),
+              ButtonSegment(value: ReadingLayout.vertical, icon: Icon(Icons.swap_vert), label: Text('Vertical scroll')),
+            ],
+            selected: {s.layout},
+            onSelectionChanged: (v) => store.mutate(s.id, (s) => s.readingLayout = v.first),
+          ),
+          const SizedBox(height: 12),
+          _downloadAll(s, chapters),
+          if (chapters.isNotEmpty && unread > 0) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final ok = await confirm(
+                  context,
+                  'Mark all ${chapters.length} chapters as read?',
+                  message:
+                      'Continue reading will pick up after the last chapter. To stop partway, long-press a chapter and choose Mark read up to here.',
+                  action: 'Mark all as read',
+                );
+                if (ok) store.markReadThrough(s.id, chapters, chapters.length - 1);
+              },
+              icon: const Icon(Icons.done_all),
+              label: Text('Mark all as read ($unread unread)'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _downloadAll(Series s, List<MergedChapter> chapters) {
+    if (chapters.isEmpty) return const SizedBox.shrink();
+    final saved = chapters.where((c) => downloads.isDownloaded(s.id, c.key)).length;
+    final jobs = downloads.jobsFor(s.id);
+    final failed = jobs.where((j) => j.error != null).length;
+    if (jobs.isNotEmpty) {
+      final active = jobs.where((j) => j.error == null).firstOrNull;
+      final progress = ((saved + (active?.progress ?? 0)) / chapters.length).clamp(0.0, 1.0);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          LinearProgressIndicator(value: progress),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  failed == jobs.length
+                      ? 'Downloaded $saved of ${chapters.length} chapters · $failed failed'
+                      : 'Downloading $saved of ${chapters.length} chapters${failed > 0 ? ' · $failed failed' : ''}',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              if (failed > 0) TextButton(onPressed: () => downloads.retryAll(s.id), child: const Text('Retry failed')),
+              TextButton(onPressed: () => downloads.cancelAll(s.id), child: const Text('Cancel', style: TextStyle(color: Colors.red))),
+            ],
+          ),
+        ],
+      );
+    }
+    if (saved == chapters.length) {
+      return Row(
+        children: [
+          const Icon(Icons.download_done, color: Colors.green),
+          const SizedBox(width: 6),
+          Text('All ${chapters.length} chapters downloaded', style: const TextStyle(color: Colors.green)),
+        ],
+      );
+    }
+    return OutlinedButton.icon(
+      onPressed: () => downloads.enqueue(s, chapters),
+      icon: const Icon(Icons.download),
+      label: Text('Download all (${chapters.length - saved} chapters)'),
+    );
+  }
+
+  Widget _sources(Series s) {
+    final cs = Theme.of(context).colorScheme;
+    final order = store.sourceOrder(s);
+    final preferred = order.where((id) => s.link(id) != null).firstOrNull;
+    final linkable = store.settings.enabledOrder.where((id) => s.link(id) == null).toList();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(padding: EdgeInsets.fromLTRB(16, 10, 16, 4), child: Text('Sources', style: TextStyle(fontWeight: FontWeight.w600))),
+              for (final link in s.links)
+                ListTile(
+                  dense: true,
+                  leading: SourceBadge(link.source),
+                  title: Text(link.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_lists[link.source] != null) Text('${_lists[link.source]!.length} ch.', style: TextStyle(color: cs.outline)),
+                      if (_failures[link.source] != null)
+                        IconButton(
+                          icon: const Icon(Icons.warning_amber, color: Colors.amber),
+                          onPressed: () => showDoubts(context, ['${SourceRegistry.name(link.source)}: ${_failures[link.source]}']),
+                        ),
+                    ],
+                  ),
+                  onLongPress: () async {
+                    if (await confirm(context, 'Unlink ${SourceRegistry.name(link.source)}?', action: 'Unlink', destructive: true)) {
+                      store.mutate(s.id, (s) => s.links.removeWhere((l) => l.source == link.source));
+                      _lists.remove(link.source);
+                      _remerge();
+                    }
+                  },
+                ),
+              Wrap(
+                children: [
+                  if (linkable.isNotEmpty)
+                    TextButton.icon(
+                      icon: const Icon(Icons.add_link),
+                      label: const Text('Find on another site'),
+                      onPressed: () async {
+                        final id = await pickFrom<SourceID>(
+                          context,
+                          title: 'Find on',
+                          options: [for (final id in linkable) (SourceRegistry.name(id), id, false)],
+                        );
+                        if (id == null || !mounted) return;
+                        final m = await showModalBottomSheet<SourceManga>(
+                          context: context,
+                          isScrollControlled: true,
+                          showDragHandle: true,
+                          builder: (_) => LinkSourceSheet(source: id, query: s.title),
+                        );
+                        if (m != null) {
+                          store.mutate(s.id, (s) => s.setLink(m));
+                          _load(linkOthers: false);
+                        }
+                      },
+                    ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.star_outline),
+                    label: Text('Preferred: ${preferred == null ? 'none' : SourceRegistry.name(preferred)}'),
+                    onPressed: () async {
+                      final pick = await pickFrom<String>(
+                        context,
+                        title: 'Preferred source for this manga',
+                        options: [
+                          for (final l in s.links) (SourceRegistry.name(l.source), l.source, l.source == preferred),
+                          ('Use global order', '', s.preferredSources == null),
+                        ],
+                      );
+                      if (pick == null) return;
+                      if (pick.isEmpty) {
+                        store.mutate(s.id, (s) {
+                          s.preferredSources = null;
+                          s.chapterOverrides = {};
+                        });
+                      } else {
+                        store.prefer(pick, null, s.id);
+                      }
+                    },
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Text(
+                  'Chapters missing on your preferred source are filled in from the next one. Long-press a chapter to pick its source.',
+                  style: TextStyle(fontSize: 12, color: cs.outline),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _chapterRow(Series s, MergedChapter ch, int index, List<MergedChapter> all) {
+    final cs = Theme.of(context).colorScheme;
+    final read = s.readChapters.contains(ch.key);
+    final date = ch.chosen.date;
+    return ListTile(
+      title: Text(
+        ch.displayTitle,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: read ? cs.outline : null, fontWeight: read ? FontWeight.normal : FontWeight.w500),
+      ),
+      subtitle: Wrap(
+        spacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SourceBadge(ch.chosen.source),
+          if (ch.sources.length > 1) Text('+${ch.sources.length - 1}', style: const TextStyle(fontSize: 11)),
+          if (ch.chosen.group != null) Text(ch.chosen.group!, style: const TextStyle(fontSize: 12)),
+          if (date != null) Text('${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}', style: const TextStyle(fontSize: 12)),
+          if (s.lastChapterKey == ch.key && s.lastPageIndex > 0)
+            Text('Page ${s.lastPageIndex + 1}', style: TextStyle(fontSize: 12, color: cs.primary)),
+        ],
+      ),
+      trailing: _downloadIndicator(s, ch),
+      onTap: () => _open(index, s.lastChapterKey == ch.key ? s.lastPageIndex : 0),
+      onLongPress: () => _chapterMenu(s, ch, index, all),
+    );
+  }
+
+  Widget _downloadIndicator(Series s, MergedChapter ch) {
+    if (downloads.isDownloaded(s.id, ch.key)) return const Icon(Icons.download_done, color: Colors.green);
+    final j = downloads.job(s.id, ch.key);
+    if (j != null) {
+      if (j.error != null) {
+        return IconButton(icon: const Icon(Icons.refresh, color: Colors.red), onPressed: () => downloads.retry(j));
+      }
+      return SizedBox(width: 22, height: 22, child: CircularProgressIndicator(value: j.total == 0 ? null : j.progress, strokeWidth: 2.5));
+    }
+    return IconButton(
+      icon: Icon(Icons.download_outlined, color: Theme.of(context).colorScheme.outline),
+      onPressed: () => downloads.enqueue(s, [ch]),
+    );
+  }
+
+  Future<void> _chapterMenu(Series s, MergedChapter ch, int index, List<MergedChapter> all) async {
+    final read = s.readChapters.contains(ch.key);
+    final downloaded = downloads.isDownloaded(s.id, ch.key);
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 4), child: Text(ch.displayTitle, style: Theme.of(context).textTheme.titleMedium)),
+            if (ch.sources.length > 1) ...[
+              const Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, 0), child: Text('Read from', style: TextStyle(fontWeight: FontWeight.w600))),
+              for (final src in ch.sources)
+                ListTile(
+                  leading: SourceBadge(src),
+                  trailing: src == ch.chosen.source ? const Icon(Icons.check) : null,
+                  onTap: () => Navigator.pop(context, 'src:$src'),
+                ),
+              const Divider(),
+            ],
+            ListTile(
+              leading: Icon(read ? Icons.remove_done : Icons.done),
+              title: Text(read ? 'Mark as unread' : 'Mark as read'),
+              onTap: () => Navigator.pop(context, 'toggle'),
+            ),
+            ListTile(leading: const Icon(Icons.done_all), title: const Text('Mark read up to here'), onTap: () => Navigator.pop(context, 'upto')),
+            if (downloaded)
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: Colors.red),
+                title: const Text('Delete download', style: TextStyle(color: Colors.red)),
+                onTap: () => Navigator.pop(context, 'delete'),
+              )
+            else ...[
+              ListTile(leading: const Icon(Icons.download), title: const Text('Download'), onTap: () => Navigator.pop(context, 'dl')),
+              ListTile(
+                leading: const Icon(Icons.download_for_offline_outlined),
+                title: const Text('Download this and next 9'),
+                onTap: () => Navigator.pop(context, 'dl10'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (action == null) return;
+    if (action.startsWith('src:')) {
+      store.prefer(action.substring(4), ch.key, s.id);
+    } else if (action == 'toggle') {
+      store.toggleRead(s.id, ch.key);
+    } else if (action == 'upto') {
+      store.markReadThrough(s.id, all, index);
+    } else if (action == 'delete') {
+      downloads.delete(s.id, ch.key);
+    } else if (action == 'dl') {
+      downloads.enqueue(s, [ch]);
+    } else if (action == 'dl10') {
+      downloads.enqueue(s, all.sublist(index, (index + 10).clamp(0, all.length)));
+    }
+  }
+
+  Future<void> _statusMenu(Series s) async {
+    final pick = await pickFrom<String>(
+      context,
+      title: 'Status',
+      options: [
+        for (final st in ReadStatus.values) (st.label, st.name, s.readStatus == st),
+        if (s.readStatus != null) ('Clear status', '', false),
+      ],
+    );
+    if (pick == null) return;
+    store.setStatus(ReadStatus.parse(pick), s.id);
+  }
+}
+
+/// Folder picker with "New folder…".
+Future<void> folderMenu(BuildContext context, String seriesId) async {
+  final store = LibraryStore.instance;
+  final pick = await pickFrom<String>(
+    context,
+    title: 'Folders',
+    options: [
+      for (final f in store.folders) (f.name, f.id, store.isIn(seriesId, f.id)),
+      ('New folder…', '', false),
+    ],
+  );
+  if (pick == null || !context.mounted) return;
+  if (pick.isEmpty) {
+    final name = await askText(context, title: 'New folder', hint: 'Folder name');
+    final f = name == null ? null : store.createFolder(name);
+    if (f != null) store.toggleFolder(seriesId, f.id);
+  } else {
+    store.toggleFolder(seriesId, pick);
+  }
+}
+
+/// Pick the right match on one site when automatic linking missed it.
+class LinkSourceSheet extends StatefulWidget {
+  const LinkSourceSheet({super.key, required this.source, required this.query});
+  final SourceID source;
+  final String query;
+  @override
+  State<LinkSourceSheet> createState() => _LinkSourceSheetState();
+}
+
+class _LinkSourceSheetState extends State<LinkSourceSheet> {
+  late final _q = TextEditingController(text: widget.query);
+  List<SourceManga> _results = [];
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _run();
+  }
+
+  Future<void> _run() async {
+    final src = SourceRegistry.source(widget.source);
+    if (src == null) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      _results = await withTimeout(20, () => src.search(_q.text));
+    } catch (e) {
+      _error = describe(e);
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.8,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: TextField(
+              controller: _q,
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.search),
+                hintText: 'Search ${SourceRegistry.name(widget.source)}',
+              ),
+              onSubmitted: (_) => _run(),
+            ),
+          ),
+          if (_loading) const LinearProgressIndicator(),
+          if (_error != null) Padding(padding: const EdgeInsets.all(12), child: Text(_error!, style: const TextStyle(color: Colors.red))),
+          Expanded(
+            child: ListView(
+              children: [
+                for (final m in _results)
+                  ListTile(
+                    leading: SizedBox(width: 44, child: CoverImage(url: m.coverUrl, source: m.source, radius: 4)),
+                    title: Text(m.title),
+                    onTap: () => Navigator.pop(context, m),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

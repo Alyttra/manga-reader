@@ -1,154 +1,222 @@
-import '../core/net.dart';
+import '../core/http.dart';
+import '../models/models.dart';
+import '../services/tags.dart';
+import 'source.dart';
 
-class MdManga {
-  MdManga({required this.id, required this.title, this.coverUrl, this.longStrip = false});
-  final String id;
-  final String title;
-  final String? coverUrl;
+/// MangaDex through its public JSON API (api.mangadex.org).
+class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchable {
+  @override
+  final SourceID id = 'mangadex';
+  @override
+  final String name = 'MangaDex';
+  @override
+  final String defaultBaseUrl = 'https://mangadex.org';
+  @override
+  bool get isApi => true;
 
-  /// Webtoon-style (manhwa/manhua or tagged Long Strip): read as a vertical strip by default.
-  final bool longStrip;
-}
+  static const api = 'https://api.mangadex.org';
 
-class MdChapter {
-  MdChapter({required this.id, required this.number, this.title, this.group});
-  final String id;
-  final String number;
-  final String? title;
-  final String? group;
+  /// MangaDex asks API clients to identify themselves rather than pose as a browser.
+  static const headers = {'User-Agent': 'MioManga/0.3'};
+  static const allRatings = ['safe', 'suggestive', 'erotica', 'pornographic'];
 
-  String get label {
-    final n = number.isEmpty ? 'Oneshot' : 'Chapter $number';
-    return (title == null || title!.isEmpty) ? n : '$n: $title';
-  }
-}
+  @override
+  Map<String, String> get imageHeaders => headers;
 
-/// Minimal MangaDex client for the phase 1 speed test. The full source layer
-/// (search across 21 sites, merging, tags) is ported in phases 2 and 3.
-class MangaDex {
-  MangaDex._();
+  static Future<Map<String, dynamic>> getJson(Uri url) async => (await Http.json(url, headers: headers)) as Map<String, dynamic>;
 
-  static const _api = 'https://api.mangadex.org';
-  static const headers = {'User-Agent': Net.appUA};
-  static const _ratings = ['safe', 'suggestive'];
-
-  static Future<List<MdManga>> popular({
-    int offset = 0,
-    int limit = 60,
-    bool longStripOnly = false,
-    bool hasChapters = true,
-  }) async {
+  @override
+  Future<List<SourceManga>> search(String query) async {
     final q = <(String, String)>[
-      ('limit', '$limit'),
-      ('offset', '$offset'),
+      ('title', query),
+      ('limit', '24'),
       ('includes[]', 'cover_art'),
-      ('order[followedCount]', 'desc'),
-      if (hasChapters) ('availableTranslatedLanguage[]', 'en'),
-      if (hasChapters) ('hasAvailableChapters', 'true'),
-      for (final r in _ratings) ('contentRating[]', r),
-      // "Long Strip" format tag.
-      if (longStripOnly) ('includedTags[]', '3e2b8dae-350e-4ab8-a8ce-016e844b9f0d'),
-    ];
-    final json = await Net.json(Net.url('$_api/manga', q), headers: headers);
-    return [for (final m in (json['data'] as List)) _manga(m)];
-  }
-
-  static Future<List<MdManga>> search(String text, {bool hasChapters = true}) async {
-    final q = <(String, String)>[
-      ('title', text),
-      if (hasChapters) ('availableTranslatedLanguage[]', 'en'),
-      if (hasChapters) ('hasAvailableChapters', 'true'),
-      ('limit', '30'),
-      ('includes[]', 'cover_art'),
+      ('includes[]', 'author'),
       ('order[relevance]', 'desc'),
-      for (final r in _ratings) ('contentRating[]', r),
+      for (final r in SourceConfig.contentRatings) ('contentRating[]', r),
     ];
-    final json = await Net.json(Net.url('$_api/manga', q), headers: headers);
-    return [for (final m in (json['data'] as List)) _manga(m)];
+    final json = await getJson(Http.url('$api/manga', q));
+    return [for (final m in (json['data'] as List)) toManga(m as Map)];
   }
 
-  static MdManga _manga(dynamic m) {
-    final attr = m['attributes'];
-    final titles = Map<String, dynamic>.from(attr['title'] ?? {});
-    var title = titles['en'] as String?;
-    if (title == null) {
-      for (final alt in (attr['altTitles'] as List? ?? [])) {
-        if (alt is Map && alt['en'] != null) {
-          title = alt['en'] as String;
-          break;
-        }
-      }
-    }
-    title ??= titles.values.isEmpty ? 'Untitled' : titles.values.first as String;
-    String? cover;
-    for (final r in (m['relationships'] as List? ?? [])) {
-      if (r['type'] == 'cover_art' && r['attributes'] != null) {
-        cover = 'https://uploads.mangadex.org/covers/${m['id']}/${r['attributes']['fileName']}.256.jpg';
-      }
-    }
-    final lang = attr['originalLanguage'] as String? ?? '';
-    final tags = (attr['tags'] as List? ?? []).map(
-      (t) => (t['attributes']?['name']?['en'] as String? ?? '').toLowerCase(),
-    );
-    final strip = lang == 'ko' || lang.startsWith('zh') || tags.contains('long strip');
-    return MdManga(id: m['id'] as String, title: title, coverUrl: cover, longStrip: strip);
-  }
-
-  /// English chapters in reading order, one per chapter number.
-  static Future<List<MdChapter>> chapters(String mangaId) async {
-    final out = <MdChapter>[];
-    final seen = <String>{};
-    for (var offset = 0; ; offset += 500) {
+  @override
+  Future<List<SourceChapter>> chapters(SourceManga manga) async {
+    final all = <SourceChapter>[];
+    var offset = 0;
+    while (true) {
       final q = <(String, String)>[
-        ('translatedLanguage[]', 'en'),
+        ('translatedLanguage[]', SourceConfig.language),
         ('order[chapter]', 'asc'),
         ('limit', '500'),
         ('offset', '$offset'),
         ('includes[]', 'scanlation_group'),
-        ('includeExternalUrl', '0'),
-        ('includeEmptyPages', '0'),
-        for (final r in ['safe', 'suggestive', 'erotica', 'pornographic']) ('contentRating[]', r),
+        for (final r in allRatings) ('contentRating[]', r),
       ];
-      final json = await Net.json(Net.url('$_api/manga/$mangaId/feed', q), headers: headers);
-      final data = json['data'] as List;
+      final page = await getJson(Http.url('$api/manga/${manga.ref}/feed', q));
+      final data = page['data'] as List;
       for (final c in data) {
-        final a = c['attributes'];
-        // Chapters hosted off-site have no pages on MangaDex.
-        if (a['externalUrl'] != null || (a['pages'] ?? 0) == 0) continue;
-        final num = (a['chapter'] as String?) ?? '';
-        if (num.isNotEmpty && !seen.add(num)) continue;
+        final a = c['attributes'] as Map;
+        if (a['externalUrl'] != null || ((a['pages'] as num?) ?? 0) == 0) continue;
         String? group;
         for (final r in (c['relationships'] as List? ?? [])) {
           if (r['type'] == 'scanlation_group') group = r['attributes']?['name'] as String?;
         }
-        out.add(MdChapter(id: c['id'] as String, number: num, title: a['title'] as String?, group: group));
+        final title = a['title'] as String?;
+        all.add(
+          SourceChapter(
+            source: id,
+            ref: c['id'] as String,
+            number: double.tryParse((a['chapter'] as String?) ?? ''),
+            volume: a['volume'] as String?,
+            title: (title == null || title.isEmpty) ? null : title,
+            group: group,
+            date: DateTime.tryParse((a['publishAt'] as String?) ?? ''),
+          ),
+        );
       }
-      final total = json['total'] as int? ?? 0;
-      if (offset + 500 >= total || data.isEmpty) break;
+      offset += data.length;
+      if (data.isEmpty || offset >= ((page['total'] as num?) ?? 0) || offset >= 10000) break;
     }
-    return out;
+    return all;
   }
 
-  /// Which of [ids] have at least one English chapter readable on MangaDex itself.
-  ///
-  /// MangaDex's own "has chapters" filter also counts chapters that only link out to an
-  /// official site (e.g. MANGA Plus), which can't be read here. This asks the chapter
-  /// list for all titles at once, leaving out link-only and empty chapters; titles seen
-  /// in the answer are readable, and the rest are asked again until nothing new turns up.
+  @override
+  Future<List<PageRef>> pages(SourceChapter chapter) async {
+    final home = await getJson(Uri.parse('$api/at-home/server/${chapter.ref}'));
+    final saver = SourceConfig.dataSaver;
+    final ch = home['chapter'] as Map;
+    final files = (saver ? ch['dataSaver'] : ch['data']) as List;
+    final folder = saver ? 'data-saver' : 'data';
+    return [for (final f in files) PageRef('${home['baseUrl']}/$folder/${ch['hash']}/$f', headers)];
+  }
+
+  static String? _en(dynamic localized) {
+    if (localized is Map) return localized['en'] as String?;
+    return null;
+  }
+
+  static List<String> _values(dynamic localized) =>
+      localized is Map ? [for (final v in localized.values) if (v is String) v] : const [];
+
+  SourceManga toManga(Map m) {
+    final a = m['attributes'] as Map;
+    final alts = <String>[for (final t in (a['altTitles'] as List? ?? [])) ..._values(t)];
+    String? title = _en(a['title']);
+    if (title == null) {
+      for (final t in (a['altTitles'] as List? ?? [])) {
+        title = _en(t);
+        if (title != null) break;
+      }
+    }
+    title ??= (a['title'] is Map ? (a['title']['ja-ro'] as String?) : null) ??
+        (_values(a['title']).firstOrNull) ??
+        'Untitled';
+    String? cover;
+    final authors = <String>[];
+    for (final r in (m['relationships'] as List? ?? [])) {
+      final ra = r['attributes'];
+      if (r['type'] == 'cover_art' && ra != null) {
+        cover = 'https://uploads.mangadex.org/covers/${m['id']}/${ra['fileName']}.512.jpg';
+      } else if (r['type'] == 'author' && ra != null && ra['name'] is String && !authors.contains(ra['name'])) {
+        authors.add(ra['name'] as String);
+      }
+    }
+    final all = {...alts, ..._values(a['title'])}..remove(title);
+    final desc = a['description'];
+    final links = a['links'];
+    final status = a['status'] as String?;
+    return SourceManga(
+      source: id,
+      ref: m['id'] as String,
+      title: title,
+      altTitles: all.toList(),
+      coverUrl: cover,
+      summary: _en(desc) ?? _values(desc).firstOrNull,
+      authors: authors,
+      status: status == null || status.isEmpty ? null : status[0].toUpperCase() + status.substring(1),
+      originalLanguage: a['originalLanguage'] as String?,
+      contentRating: a['contentRating'] as String?,
+      malId: links is Map ? int.tryParse('${links['mal'] ?? ''}') : null,
+    );
+  }
+
+  static List<String> tagNames(Map m) => [
+    for (final t in ((m['attributes'] as Map)['tags'] as List? ?? []))
+      if (_en(t['attributes']?['name']) != null) _en(t['attributes']['name'])!,
+  ];
+
+  // ---- Tag browsing ----
+
+  @override
+  TagCapabilities get tagCapabilities =>
+      const TagCapabilities(include: IncludeMode.multiple, exclude: true, resultsListTags: true, serverRatings: true);
+
+  @override
+  Future<List<SourceTag>> fetchTags() async {
+    final json = await getJson(Uri.parse('$api/manga/tag'));
+    return [
+      for (final t in (json['data'] as List))
+        if ((_en(t['attributes']['name']) ?? _values(t['attributes']['name']).firstOrNull) != null)
+          SourceTag(
+            source: id,
+            value: t['id'] as String,
+            name: _en(t['attributes']['name']) ?? _values(t['attributes']['name']).first,
+            group: t['attributes']['group'] as String?,
+          ),
+    ];
+  }
+
+  @override
+  Future<List<BrowseHit>> browse({
+    required List<SourceTag> include,
+    required List<SourceTag> exclude,
+    required BrowseSort sort,
+    required int page,
+    required List<String> ratings,
+    required List<String> languages,
+  }) async {
+    const limit = 32;
+    if ((page - 1) * limit >= 10000) return [];
+    final q = <(String, String)>[
+      ('limit', '$limit'),
+      ('offset', '${(page - 1) * limit}'),
+      ('includes[]', 'cover_art'),
+      ('includes[]', 'author'),
+      ('includedTagsMode', 'AND'),
+      ('excludedTagsMode', 'OR'),
+      ('availableTranslatedLanguage[]', SourceConfig.language),
+      ('hasAvailableChapters', 'true'),
+      switch (sort) {
+        BrowseSort.latest => ('order[latestUploadedChapter]', 'desc'),
+        BrowseSort.newest => ('order[createdAt]', 'desc'),
+        _ => ('order[followedCount]', 'desc'),
+      },
+      for (final t in include) ('includedTags[]', t.value),
+      for (final t in exclude) ('excludedTags[]', t.value),
+      for (final r in (ratings.isEmpty ? SourceConfig.contentRatings : ratings)) ('contentRating[]', r),
+      for (final l in languages) ('originalLanguage[]', l),
+    ];
+    final json = await getJson(Http.url('$api/manga', q));
+    return [for (final m in (json['data'] as List)) BrowseHit(toManga(m as Map), tagNames(m))];
+  }
+
+  /// Which of [ids] have at least one chapter in the reading language readable on MangaDex
+  /// itself. MangaDex's own "has chapters" also counts link-only chapters (e.g. MANGA Plus),
+  /// which can't be read here. Never cached: always asked live.
   static Future<Set<String>> readableIds(List<String> ids) async {
     final readable = <String>{};
     var remaining = ids.toSet();
     for (var round = 0; round < 8 && remaining.isNotEmpty; round++) {
       final q = <(String, String)>[
         for (final id in remaining) ('manga[]', id),
-        ('translatedLanguage[]', 'en'),
+        ('translatedLanguage[]', SourceConfig.language),
         ('includeExternalUrl', '0'),
         ('includeEmptyPages', '0'),
         ('limit', '100'),
         ('order[readableAt]', 'desc'),
-        for (final r in ['safe', 'suggestive', 'erotica', 'pornographic']) ('contentRating[]', r),
+        for (final r in allRatings) ('contentRating[]', r),
       ];
-      final json = await Net.json(Net.url('$_api/chapter', q), headers: headers);
+      final json = await getJson(Http.url('$api/chapter', q));
       final found = <String>{};
       for (final c in (json['data'] as List)) {
         for (final r in (c['relationships'] as List? ?? [])) {
@@ -159,17 +227,44 @@ class MangaDex {
       if (fresh.isEmpty) break;
       readable.addAll(fresh);
       remaining = remaining.difference(fresh);
-      // Fewer than a full page means every readable title has been seen.
       if ((json['data'] as List).length < 100) break;
     }
     return readable;
   }
 
-  /// Full-quality page image URLs for a chapter.
-  static Future<List<String>> pages(String chapterId) async {
-    final json = await Net.json(Uri.parse('$_api/at-home/server/$chapterId'), headers: headers);
-    final base = json['baseUrl'] as String;
-    final hash = json['chapter']['hash'] as String;
-    return [for (final f in (json['chapter']['data'] as List)) '$base/data/$hash/$f'];
+  // ---- Works by author ----
+
+  @override
+  Future<List<SourceManga>> worksByAuthor(String name) async {
+    final found = await getJson(Http.url('$api/author', [('name', name), ('limit', '10')]));
+    final want = TitleMatcher.normalize(name);
+    final data = found['data'] as List;
+    var ids = [
+      for (final a in data)
+        if (TitleMatcher.normalize('${a['attributes']['name']}') == want) a['id'] as String,
+    ];
+    if (ids.isEmpty && data.isNotEmpty) ids = [data.first['id'] as String];
+    final out = <SourceManga>[];
+    for (final authorId in ids.take(3)) {
+      final q = <(String, String)>[
+        ('authorOrArtist', authorId),
+        ('limit', '100'),
+        ('includes[]', 'cover_art'),
+        ('includes[]', 'author'),
+        ('order[followedCount]', 'desc'),
+        for (final r in SourceConfig.contentRatings) ('contentRating[]', r),
+      ];
+      final list = await getJson(Http.url('$api/manga', q));
+      for (final m in (list['data'] as List)) {
+        if (!out.any((o) => o.ref == m['id'])) out.add(toManga(m as Map));
+      }
+    }
+    return out;
+  }
+
+  /// Tags for one title (genre lookup for the library filter).
+  static Future<List<String>> genresOf(String mangaId) async {
+    final r = await getJson(Uri.parse('$api/manga/$mangaId'));
+    return tagNames(r['data'] as Map);
   }
 }

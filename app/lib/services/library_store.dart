@@ -1,0 +1,431 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../models/models.dart';
+import '../sources/source.dart';
+import 'tags.dart';
+
+class AppSettings {
+  List<SourceID> sourceOrder = SourceRegistry.defaultOrder;
+  Set<SourceID> disabledSources = SourceRegistry.defaultDisabled;
+  String language = 'en';
+  bool showSuggestive = true;
+  bool showErotica = false;
+  bool showPornographic = false;
+  bool dataSaver = false;
+
+  /// Swipe direction for every paged title. Shared, not per title, because it gets changed often.
+  PageDirection pageDirection = PageDirection.rtl;
+
+  /// Default vertical-scroll page width, as a share of the screen (titles can override it).
+  double stripWidth = 1.0;
+  int preloadPages = 6;
+  bool preloadNextChapter = true;
+  int downloadAhead = 2;
+  LibrarySort librarySort = LibrarySort.lastRead;
+  Map<SourceID, String> domainOverrides = {};
+
+  /// Discover hides titles with no readable chapters in the reading language (on by default).
+  bool hasChaptersOnly = true;
+
+  List<SourceID> get fullOrder => [
+    ...sourceOrder,
+    ...SourceRegistry.defaultOrder.where((id) => !sourceOrder.contains(id)),
+  ].where((id) => SourceRegistry.source(id) != null).toList();
+
+  /// Enabled sources in the user's order. Sources added in app updates are appended.
+  List<SourceID> get enabledOrder => fullOrder.where((id) => !disabledSources.contains(id)).toList();
+
+  Set<ContentRating> get allowedRatings => {
+    ContentRating.safe,
+    if (showSuggestive) ContentRating.suggestive,
+    if (showErotica) ContentRating.erotica,
+    if (showPornographic) ContentRating.pornographic,
+  };
+
+  Map<String, dynamic> toJson() => {
+    'sourceOrder': sourceOrder,
+    'disabledSources': disabledSources.toList(),
+    'language': language,
+    'showSuggestive': showSuggestive,
+    'showErotica': showErotica,
+    'showPornographic': showPornographic,
+    'dataSaver': dataSaver,
+    'pageDirection': pageDirection.name,
+    'stripWidth': stripWidth,
+    'preloadPages': preloadPages,
+    'preloadNextChapter': preloadNextChapter,
+    'downloadAhead': downloadAhead,
+    'librarySort': librarySort.name,
+    'domainOverrides': domainOverrides,
+    'hasChaptersOnly': hasChaptersOnly,
+  };
+
+  static AppSettings fromJson(Map j) {
+    final s = AppSettings();
+    T? v<T>(String k) => j[k] is T ? j[k] as T : null;
+    s.sourceOrder = (v<List>('sourceOrder'))?.whereType<String>().toList() ?? s.sourceOrder;
+    s.disabledSources = (v<List>('disabledSources'))?.whereType<String>().toSet() ?? s.disabledSources;
+    s.language = v<String>('language') ?? s.language;
+    s.showSuggestive = v<bool>('showSuggestive') ?? s.showSuggestive;
+    s.showErotica = v<bool>('showErotica') ?? s.showErotica;
+    s.showPornographic = v<bool>('showPornographic') ?? s.showPornographic;
+    s.dataSaver = v<bool>('dataSaver') ?? s.dataSaver;
+    final dir = v<String>('pageDirection');
+    if (dir != null) {
+      s.pageDirection = dir == 'ltr' ? PageDirection.ltr : PageDirection.rtl;
+    } else if (v<String>('defaultReadingMode') == 'pagedLTR') {
+      s.pageDirection = PageDirection.ltr;
+    }
+    s.stripWidth = (v<num>('stripWidth'))?.toDouble() ?? s.stripWidth;
+    s.preloadPages = (v<num>('preloadPages'))?.toInt() ?? s.preloadPages;
+    s.preloadNextChapter = v<bool>('preloadNextChapter') ?? s.preloadNextChapter;
+    s.downloadAhead = (v<num>('downloadAhead'))?.toInt() ?? s.downloadAhead;
+    s.librarySort = LibrarySort.values.where((e) => e.name == v<String>('librarySort')).firstOrNull ?? s.librarySort;
+    s.domainOverrides = {
+      for (final e in ((v<Map>('domainOverrides')) ?? {}).entries)
+        if (e.key is String && e.value is String) e.key as String: e.value as String,
+    };
+    s.hasChaptersOnly = v<bool>('hasChaptersOnly') ?? s.hasChaptersOnly;
+    return s;
+  }
+}
+
+/// All saved state: every manga the user has opened (inLibrary marks saved ones), folders,
+/// updates and settings. Written to mio_library.json; the Swift app's library.json is only read.
+class LibraryStore extends ChangeNotifier {
+  LibraryStore._();
+  static final instance = LibraryStore._();
+
+  Map<String, Series> series = {};
+  AppSettings settings = AppSettings();
+  List<LibraryFolder> folders = [];
+  List<ChapterUpdate> updates = [];
+  DateTime? lastUpdateCheck;
+
+  /// How many titles came over from the Swift app on first launch (null = no import happened).
+  int? importedFromSwift;
+
+  late File _file;
+  Timer? _saveTimer;
+
+  Future<void> load() async {
+    final dir = await getApplicationSupportDirectory();
+    await dir.create(recursive: true);
+    _file = File('${dir.path}/mio_library.json');
+    Map? snap;
+    try {
+      if (await _file.exists()) snap = jsonDecode(await _file.readAsString()) as Map;
+    } catch (_) {}
+    if (snap == null) {
+      // First launch of the Flutter app: bring over the Swift app's library (read only).
+      final swift = File('${dir.path}/library.json');
+      try {
+        if (await swift.exists()) {
+          snap = jsonDecode(await swift.readAsString()) as Map;
+          importedFromSwift = (snap['series'] as List?)?.where((s) => s is Map && s['inLibrary'] == true).length ?? 0;
+        }
+      } catch (_) {}
+    }
+    if (snap != null) _apply(snap);
+    applySettings();
+    if (importedFromSwift != null) await save();
+  }
+
+  void _apply(Map snap) {
+    series = {
+      for (final j in (snap['series'] as List? ?? []))
+        if (j is Map) ?Series.fromJson(j),
+    }.fold<Map<String, Series>>({}, (m, s) => m..putIfAbsent(s.id, () => s));
+    if (snap['settings'] is Map) settings = AppSettings.fromJson(snap['settings'] as Map);
+    folders = [
+      for (final f in (snap['folders'] as List? ?? []))
+        if (f is Map && f['id'] is String && f['name'] is String) LibraryFolder.fromJson(f),
+    ];
+    updates = [
+      for (final u in (snap['updates'] as List? ?? []))
+        if (u is Map) ?ChapterUpdate.fromJson(u),
+    ];
+    lastUpdateCheck = dateFromJson(snap['lastUpdateCheck']);
+  }
+
+  List<Series> get library => series.values.where((s) => s.inLibrary).toList();
+
+  List<Series> sorted(List<Series> items) {
+    final out = [...items];
+    switch (settings.librarySort) {
+      case LibrarySort.title:
+        out.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      case LibrarySort.dateAdded:
+        out.sort((a, b) => b.dateAdded.compareTo(a.dateAdded));
+      case LibrarySort.lastRead:
+        out.sort((a, b) => (b.lastRead ?? b.dateAdded).compareTo(a.lastRead ?? a.dateAdded));
+      case LibrarySort.unread:
+        out.sort((a, b) => a.unreadCount == b.unreadCount ? a.title.compareTo(b.title) : b.unreadCount.compareTo(a.unreadCount));
+    }
+    return out;
+  }
+
+  void changed() {
+    notifyListeners();
+    scheduleSave();
+  }
+
+  void upsert(Series s) {
+    series[s.id] = s;
+    changed();
+  }
+
+  void mutate(String id, void Function(Series s) change) {
+    final s = series[id];
+    if (s == null) return;
+    change(s);
+    changed();
+  }
+
+  /// Finds the saved series for a set of source entries, or creates one. One entry per manga.
+  Series resolve(List<SourceManga> links) {
+    for (final s in series.values) {
+      if (links.any((l) => s.link(l.source)?.ref == l.ref)) {
+        for (final l in links) {
+          if (s.link(l.source) == null) s.setLink(l);
+        }
+        changed();
+        return s;
+      }
+    }
+    final order = settings.enabledOrder;
+    int rank(SourceManga m) {
+      final i = order.indexOf(m.source);
+      return i < 0 ? 99 : i;
+    }
+
+    final sortedLinks = [...links]..sort((a, b) => rank(a).compareTo(rank(b)));
+    final s = Series.fromManga(sortedLinks.first);
+    for (final l in sortedLinks.skip(1)) {
+      s.setLink(l);
+    }
+    upsert(s);
+    return s;
+  }
+
+  /// Order of sources for one manga: its saved preference first, then the global order.
+  List<SourceID> sourceOrder(Series s) {
+    final global = settings.enabledOrder;
+    final pref = s.preferredSources;
+    if (pref == null) return global;
+    return [...pref.where(global.contains), ...global.where((id) => !pref.contains(id))];
+  }
+
+  /// The user picked a source: pin that chapter (if any) and remember the choice for the manga.
+  void prefer(SourceID source, String? chapterKey, String id) {
+    mutate(id, (s) {
+      if (chapterKey != null) s.chapterOverrides[chapterKey] = source;
+      final current = s.preferredSources ?? settings.enabledOrder;
+      s.preferredSources = [source, ...current.where((x) => x != source)];
+    });
+  }
+
+  // ---- Status and library ----
+
+  void addToLibrary(String id) => mutate(id, (s) {
+    if (!s.inLibrary) {
+      s.inLibrary = true;
+      s.dateAdded = DateTime.now();
+    }
+  });
+
+  /// Setting any status also keeps the title in the library.
+  void setStatus(ReadStatus? status, String id) {
+    mutate(id, (s) {
+      s.readStatus = status;
+      if (status != null && !s.inLibrary) {
+        s.inLibrary = true;
+        s.dateAdded = DateTime.now();
+      }
+    });
+    if (status != ReadStatus.reading) markUpdatesSeen(id);
+  }
+
+  void remove(String id) {
+    mutate(id, (s) {
+      s.inLibrary = false;
+      s.readStatus = null;
+    });
+    for (final f in folders) {
+      f.seriesIds.remove(id);
+    }
+    updates.removeWhere((u) => u.seriesId == id);
+    changed();
+  }
+
+  /// Marks every chapter up to and including [index] as read and moves the resume point past it.
+  void markReadThrough(String id, List<MergedChapter> all, int index) {
+    if (index < 0 || index >= all.length) return;
+    mutate(id, (s) {
+      s.readChapters.addAll(all.take(index + 1).map((c) => c.key));
+      s.lastChapterKey = all[index].key;
+      s.lastPageIndex = 0;
+      s.lastPageCount = 1;
+    });
+    if (index == all.length - 1) markUpdatesSeen(id);
+  }
+
+  void toggleRead(String id, String key) => mutate(id, (s) {
+    if (!s.readChapters.remove(key)) s.readChapters.add(key);
+  });
+
+  // ---- Folders ----
+
+  LibraryFolder? createFolder(String name) {
+    final n = name.trim();
+    if (n.isEmpty) return null;
+    final f = LibraryFolder(id: '${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 30)}', name: n);
+    folders.add(f);
+    changed();
+    return f;
+  }
+
+  void renameFolder(String id, String name) {
+    final n = name.trim();
+    final f = folders.where((f) => f.id == id).firstOrNull;
+    if (n.isEmpty || f == null) return;
+    f.name = n;
+    changed();
+  }
+
+  void deleteFolder(String id) {
+    folders.removeWhere((f) => f.id == id);
+    changed();
+  }
+
+  bool isIn(String seriesId, String folderId) =>
+      folders.where((f) => f.id == folderId).firstOrNull?.seriesIds.contains(seriesId) ?? false;
+
+  /// Adding to a folder also saves the title to the library.
+  void toggleFolder(String seriesId, String folderId) {
+    final f = folders.where((f) => f.id == folderId).firstOrNull;
+    if (f == null) return;
+    if (!f.seriesIds.remove(seriesId)) {
+      f.seriesIds.add(seriesId);
+      addToLibrary(seriesId);
+    }
+    changed();
+  }
+
+  // ---- Updates ----
+
+  /// Records a fresh chapter list. Chapters not seen before become updates when the title is
+  /// marked Reading. The first list is only a baseline, except chapters out in the last week.
+  void ingest(List<MergedChapter> chapters, String id, {bool notify = true}) {
+    final s = series[id];
+    if (chapters.isEmpty || s == null) return;
+    final now = DateTime.now();
+    s.chapterCount = chapters.length;
+    s.latestChapter = chapters.last.number;
+    final keys = {for (final c in chapters) c.key};
+    List<MergedChapter> fresh;
+    final known = s.knownChapters;
+    if (known != null) {
+      fresh = chapters.where((c) => !known.contains(c.key)).toList();
+      s.knownChapters = known.union(keys);
+    } else {
+      final weekAgo = now.subtract(const Duration(days: 7));
+      fresh = chapters.where((c) => (c.chosen.date ?? DateTime(1970)).isAfter(weekAgo)).toList();
+      s.knownChapters = keys;
+    }
+    if (s.readStatus == ReadStatus.reading) {
+      final existing = {for (final u in updates) u.id};
+      final add = [
+        for (final c in fresh)
+          if (!s.readChapters.contains(c.key))
+            ChapterUpdate(
+              seriesId: id,
+              chapterKey: c.key,
+              chapterTitle: c.displayTitle,
+              source: c.chosen.source,
+              released: c.chosen.date,
+              found: now,
+            ),
+      ].where((u) => !existing.contains(u.id)).toList();
+      if (add.isNotEmpty) {
+        updates.insertAll(0, add.reversed);
+        if (updates.length > 500) updates.removeRange(500, updates.length);
+      }
+    }
+    if (notify) {
+      changed();
+    } else {
+      scheduleSave();
+    }
+  }
+
+  int get unseenUpdateCount => updates
+      .where((u) => !u.seen && series[u.seriesId]?.inLibrary == true && !(series[u.seriesId]?.readChapters.contains(u.chapterKey) ?? true))
+      .length;
+
+  void markSeen(ChapterUpdate u) {
+    if (u.seen) return;
+    u.seen = true;
+    changed();
+  }
+
+  void markUpdatesSeen([String? seriesId]) {
+    var any = false;
+    for (final u in updates) {
+      if (!u.seen && (seriesId == null || u.seriesId == seriesId)) {
+        u.seen = true;
+        any = true;
+      }
+    }
+    if (any) changed();
+  }
+
+  void clearUpdates() {
+    updates.clear();
+    changed();
+  }
+
+  void settingsChanged() {
+    applySettings();
+    changed();
+  }
+
+  void applySettings() {
+    SourceConfig.language = settings.language;
+    SourceConfig.contentRatings = [for (final r in settings.allowedRatings) r.name];
+    SourceConfig.dataSaver = settings.dataSaver;
+    SourceConfig.domainOverrides = settings.domainOverrides;
+  }
+
+  void scheduleSave() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(seconds: 1), save);
+  }
+
+  /// Encodes and writes on a background thread, so saving never costs a frame.
+  Future<void> save() async {
+    _saveTimer?.cancel();
+    final snap = {
+      'series': [for (final s in series.values) s.toJson()],
+      'settings': settings.toJson(),
+      'folders': [for (final f in folders) f.toJson()],
+      'updates': [for (final u in updates) u.toJson()],
+      if (lastUpdateCheck != null) 'lastUpdateCheck': dateToJson(lastUpdateCheck),
+    };
+    final path = _file.path;
+    await compute(_write, (path, snap));
+  }
+
+  static Future<void> _write((String, Map<String, dynamic>) args) async {
+    final (path, snap) = args;
+    final tmp = File('$path.tmp');
+    await tmp.writeAsString(jsonEncode(snap), flush: true);
+    await tmp.rename(path);
+  }
+}

@@ -62,6 +62,9 @@ class ImageStore {
 
   /// Path of the file for [url] on disk, downloading it first if needed.
   Future<String> file(String url, {Map<String, String>? headers}) {
+    // Downloaded chapters are already on disk.
+    if (url.startsWith('/')) return Future.value(url);
+    if (url.startsWith('file://')) return Future.value(Uri.parse(url).toFilePath());
     return _inFlight.putIfAbsent(url, () async {
       try {
         final path = '${(await _cacheDir()).path}/${_key(url)}';
