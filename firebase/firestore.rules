@@ -6,6 +6,21 @@ service cloud.firestore {
     match /users/{uid}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
+    // Tester feedback: anyone can add a report (no sign-in), small and fixed shape; nobody can
+    // read, list, change or delete them from the app. Read them in the Firebase console.
+    match /feedback/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['type', 'text', 'version', 'device', 'os', 'screen', 'time'])
+        && request.resource.data.keys().hasAll(['type', 'text', 'version'])
+        && request.resource.data.type in ['bug', 'idea']
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 4000
+        && request.resource.data.version is string && request.resource.data.version.size() <= 50
+        && (!('device' in request.resource.data) || (request.resource.data.device is string && request.resource.data.device.size() <= 100))
+        && (!('os' in request.resource.data) || (request.resource.data.os is string && request.resource.data.os.size() <= 200))
+        && (!('screen' in request.resource.data) || (request.resource.data.screen is string && request.resource.data.screen.size() <= 100))
+        && (!('time' in request.resource.data) || (request.resource.data.time is string && request.resource.data.time.size() <= 40));
+      allow read, update, delete: if false;
+    }
     // Username registry: anyone can check one name (needed to sign in with a username),
     // nobody can list them, and only the owner can claim or update their own.
     match /usernames/{name} {

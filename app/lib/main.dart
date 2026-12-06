@@ -5,6 +5,7 @@ import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/kv.dart';
+import 'services/feedback.dart';
 import 'services/backup.dart';
 import 'services/history_store.dart';
 import 'services/library_jobs.dart';
@@ -78,6 +79,7 @@ class RootPage extends StatefulWidget {
 
 class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
   int _tab = 0;
+  static const _tabNames = ['Library', 'Updates', 'Search', 'Downloads', 'Settings'];
   final _navKeys = List.generate(5, (_) => GlobalKey<NavigatorState>());
   final _built = <int>{0};
 
@@ -137,6 +139,7 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
                 if (i == _tab) {
                   _navKeys[i].currentState?.popUntil((r) => r.isFirst);
                 } else {
+                  if (i == 4) FeedbackService.screen = _tabNames[_tab];
                   setState(() {
                     _tab = i;
                     _built.add(i);
