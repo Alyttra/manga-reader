@@ -26,6 +26,10 @@ class _SensitivePhysics extends BouncingScrollPhysics {
   _SensitivePhysics applyTo(ScrollPhysics? ancestor) =>
       _SensitivePhysics(sensitivity: sensitivity, parent: buildParent(ancestor));
 
+  // Without this Flutter keeps the old physics when only the sensitivity changes.
+  @override
+  bool shouldUpdate(covariant _SensitivePhysics old) => sensitivity != old.sensitivity || super.shouldUpdate(old);
+
   @override
   double applyPhysicsToUserOffset(ScrollMetrics position, double offset) =>
       super.applyPhysicsToUserOffset(position, offset * sensitivity);
@@ -642,6 +646,28 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Widget _stripView() {
+    final view = _stripScroll();
+    if (!store.settings.stripSideDrag) return view;
+    // Sideways drags scroll too: left moves forward, scaled by the speed setting.
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragUpdate: (d) {
+        if (!_scroll.hasClients) return;
+        final pos = _scroll.position;
+        final dir = store.settings.stripSideDragRight ? -1.0 : 1.0;
+        final target = pos.pixels - dir * d.delta.dx * store.settings.stripSensitivity;
+        pos.jumpTo(target.clamp(pos.minScrollExtent, pos.maxScrollExtent));
+      },
+      onHorizontalDragEnd: (d) {
+        if (!_scroll.hasClients) return;
+        final pos = _scroll.position;
+        if (pos is ScrollPositionWithSingleContext) pos.goBallistic((store.settings.stripSideDragRight ? 1.0 : -1.0) * d.velocity.pixelsPerSecond.dx);
+      },
+      child: view,
+    );
+  }
+
+  Widget _stripScroll() {
     return CustomScrollView(
       controller: _scroll,
       center: _centerKey,
@@ -843,6 +869,34 @@ class _ReaderPageState extends State<ReaderPage> {
                     ),
                     Text('${store.settings.stripSensitivity.toStringAsFixed(1)}x', style: const TextStyle(fontSize: 12)),
                   ],
+                ),
+              if (_strip)
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Drag sideways to scroll', style: TextStyle(fontSize: 13)),
+                  value: store.settings.stripSideDrag,
+                  onChanged: (v) {
+                    store.settings.stripSideDrag = v;
+                    store.settingsChanged();
+                    setState(() {});
+                  },
+                ),
+              if (_strip && store.settings.stripSideDrag)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: false, label: Text('Left = forward')),
+                      ButtonSegment(value: true, label: Text('Right = forward')),
+                    ],
+                    selected: {store.settings.stripSideDragRight},
+                    onSelectionChanged: (v) {
+                      store.settings.stripSideDragRight = v.first;
+                      store.settingsChanged();
+                      setState(() {});
+                    },
+                  ),
                 ),
               const SizedBox(height: 6),
               // Previous and Next sit on the side that matches the swipe direction.
