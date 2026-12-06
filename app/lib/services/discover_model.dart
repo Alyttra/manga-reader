@@ -664,6 +664,13 @@ class DiscoverModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Rereads presets and filters from storage (after a backup import).
+  void reloadSaved() {
+    _loadFilters();
+    _loadPresets();
+    notifyListeners();
+  }
+
   void _loadPresets() {
     presets = [for (final p in (KV.get<List>('discover.presets') ?? [])) Preset.fromJson(p as Map)];
   }

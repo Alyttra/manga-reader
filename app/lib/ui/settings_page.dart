@@ -12,6 +12,7 @@ import '../services/chapter_service.dart';
 import '../services/library_jobs.dart';
 import '../services/library_store.dart';
 import '../sources/source.dart';
+import 'settings/backup_page.dart';
 import 'widgets.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -144,6 +145,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DownloadsPage())),
               ),
               _footer('Downloaded chapters are separate and are kept until you delete them in Downloads.'),
+              _section('Backup'),
+              ListTile(
+                title: const Text('Backup and restore'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupPage())),
+              ),
+              _footer('Your library, progress, folders and settings, saved to a file. A copy is also made automatically every day.'),
               _section('About'),
               ListTile(title: const Text('Version'), trailing: Text(_version)),
               ListTile(title: const Text('Saved manga'), trailing: Text('${store.library.length}')),
