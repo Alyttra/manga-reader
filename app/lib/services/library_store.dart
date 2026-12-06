@@ -408,16 +408,27 @@ class LibraryStore extends ChangeNotifier {
     _saveTimer = Timer(const Duration(seconds: 1), save);
   }
 
+  /// Everything this store saves, as plain JSON-ready maps (what save() writes).
+  Map<String, dynamic> snapshot() => {
+    'series': [for (final s in series.values) s.toJson()],
+    'settings': settings.toJson(),
+    'folders': [for (final f in folders) f.toJson()],
+    'updates': [for (final u in updates) u.toJson()],
+    if (lastUpdateCheck != null) 'lastUpdateCheck': dateToJson(lastUpdateCheck),
+  };
+
+  /// Replaces everything with a snapshot (e.g. from a backup) and saves it.
+  Future<void> restore(Map snap) async {
+    _apply(snap);
+    applySettings();
+    notifyListeners();
+    await save();
+  }
+
   /// Encodes and writes on a background thread, so saving never costs a frame.
   Future<void> save() async {
     _saveTimer?.cancel();
-    final snap = {
-      'series': [for (final s in series.values) s.toJson()],
-      'settings': settings.toJson(),
-      'folders': [for (final f in folders) f.toJson()],
-      'updates': [for (final u in updates) u.toJson()],
-      if (lastUpdateCheck != null) 'lastUpdateCheck': dateToJson(lastUpdateCheck),
-    };
+    final snap = snapshot();
     final path = _file.path;
     await compute(_write, (path, snap));
   }
