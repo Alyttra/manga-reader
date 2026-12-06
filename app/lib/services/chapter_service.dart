@@ -107,7 +107,7 @@ class ChapterService {
         final pages = <PageRef>[];
         // A split chapter joined back together: every part, in order, or this copy fails.
         for (final part in option.parts ?? [option]) {
-          final got = await withTimeout(30, () => src.pages(part));
+          final got = await SourceStats.instance.timed(option.source, () => withTimeout(30, () => src.pages(part)));
           if (got.isEmpty && option.parts != null) throw SourceError.noPages();
           pages.addAll(got);
         }

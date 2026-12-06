@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
 import '../sources/source.dart';
+import 'source_quality.dart';
 import 'tags.dart';
 
 class AppSettings {
@@ -33,10 +34,45 @@ class AppSettings {
   /// Discover hides titles with no readable chapters in the reading language (on by default).
   bool hasChaptersOnly = true;
 
-  List<SourceID> get fullOrder => [
-    ...sourceOrder,
-    ...SourceRegistry.defaultOrder.where((id) => !sourceOrder.contains(id)),
-  ].where((id) => SourceRegistry.source(id) != null).toList();
+  /// Picks the sharpest, least compressed copy of each chapter (one sample page per copy, per title).
+  bool autoQuality = true;
+
+  /// True once the user drags the source list themselves; until then swaps shape the order.
+  bool manualOrder = false;
+
+  /// Per source: how often the user swapped TO it and AWAY from it.
+  Map<SourceID, (int, int)> sourceSwaps = {};
+
+  void recordSwap(SourceID from, SourceID to) {
+    if (from == to) return;
+    final t = sourceSwaps[to] ?? (0, 0);
+    sourceSwaps[to] = (t.$1 + 1, t.$2);
+    final f = sourceSwaps[from] ?? (0, 0);
+    sourceSwaps[from] = (f.$1, f.$2 + 1);
+  }
+
+  /// Sources you keep switching to go first; ones you keep leaving go last. Needs 3+ swaps per source.
+  static List<SourceID> learnedOrder(List<SourceID> base, Map<SourceID, (int, int)> swaps) {
+    double? consistency(SourceID id) {
+      final s = swaps[id];
+      if (s == null || s.$1 + s.$2 < 3) return null;
+      return s.$1 / (s.$1 + s.$2);
+    }
+
+    final liked = base.where((id) => (consistency(id) ?? 0.5) >= 0.67).toList()
+      ..sort((a, b) => swaps[b]!.$1.compareTo(swaps[a]!.$1));
+    final avoided = base.where((id) => (consistency(id) ?? 0.5) <= 0.33).toList()
+      ..sort((a, b) => swaps[a]!.$2.compareTo(swaps[b]!.$2));
+    return [...liked, ...base.where((id) => !liked.contains(id) && !avoided.contains(id)), ...avoided];
+  }
+
+  List<SourceID> get fullOrder {
+    final base = [
+      ...sourceOrder,
+      ...SourceRegistry.defaultOrder.where((id) => !sourceOrder.contains(id)),
+    ].where((id) => SourceRegistry.source(id) != null).toList();
+    return manualOrder ? base : learnedOrder(base, sourceSwaps);
+  }
 
   /// Enabled sources in the user's order. Sources added in app updates are appended.
   List<SourceID> get enabledOrder => fullOrder.where((id) => !disabledSources.contains(id)).toList();
@@ -64,6 +100,9 @@ class AppSettings {
     'librarySort': librarySort.name,
     'domainOverrides': domainOverrides,
     'hasChaptersOnly': hasChaptersOnly,
+    'autoQuality': autoQuality,
+    'manualOrder': manualOrder,
+    'sourceSwaps': {for (final e in sourceSwaps.entries) e.key: [e.value.$1, e.value.$2]},
   };
 
   static AppSettings fromJson(Map j) {
@@ -92,6 +131,14 @@ class AppSettings {
         if (e.key is String && e.value is String) e.key as String: e.value as String,
     };
     s.hasChaptersOnly = v<bool>('hasChaptersOnly') ?? s.hasChaptersOnly;
+    s.autoQuality = v<bool>('autoQuality') ?? s.autoQuality;
+    // Older saves: an order that differs from the default was dragged by hand.
+    s.manualOrder = v<bool>('manualOrder') ?? !listEquals(s.sourceOrder, SourceRegistry.defaultOrder.where(s.sourceOrder.contains).toList());
+    s.sourceSwaps = {
+      for (final e in ((v<Map>('sourceSwaps')) ?? {}).entries)
+        if (e.key is String && e.value is List && (e.value as List).length == 2)
+          e.key as String: (((e.value as List)[0] as num).toInt(), ((e.value as List)[1] as num).toInt()),
+    };
     return s;
   }
 }
@@ -223,7 +270,9 @@ class LibraryStore extends ChangeNotifier {
   }
 
   /// The user picked a source: pin that chapter (if any) and remember the choice for the manga.
-  void prefer(SourceID source, String? chapterKey, String id) {
+  /// [from] is the source that was in use, so the swap can shape the default order.
+  void prefer(SourceID source, String? chapterKey, String id, {SourceID? from}) {
+    if (from != null && from != source) settings.recordSwap(from, source);
     mutate(id, (s) {
       if (chapterKey != null) s.chapterOverrides[chapterKey] = source;
       final current = s.preferredSources ?? settings.enabledOrder;
@@ -416,6 +465,7 @@ class LibraryStore extends ChangeNotifier {
     SourceConfig.contentRatings = [for (final r in settings.allowedRatings) r.name];
     SourceConfig.dataSaver = settings.dataSaver;
     SourceConfig.domainOverrides = settings.domainOverrides;
+    SourceQuality.enabled = settings.autoQuality;
   }
 
   void scheduleSave() {
