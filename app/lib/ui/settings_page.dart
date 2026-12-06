@@ -291,6 +291,36 @@ class _SourcesPageState extends State<SourcesPage> {
                       )
                     : FilledButton.icon(onPressed: _checkAll, icon: const Icon(Icons.health_and_safety_outlined), label: const Text('Test all enabled sources')),
               ),
+              SwitchListTile(
+                title: const Text('Auto-pick best quality'),
+                subtitle: const Text('Checks one sample page per site and group, once per title, and reads the sharpest copy first. Your own picks always win.'),
+                value: st.autoQuality,
+                onChanged: (v) {
+                  st.autoQuality = v;
+                  store.settingsChanged();
+                },
+              ),
+              if (st.manualOrder)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.auto_graph),
+                    label: const Text('Let my source swaps sort this list'),
+                    onPressed: () {
+                      st.manualOrder = false;
+                      st.sourceOrder = SourceRegistry.defaultOrder;
+                      store.settingsChanged();
+                    },
+                  ),
+                )
+              else if (st.sourceSwaps.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(
+                    'Sorted by your source swaps: sites you keep switching to move up, sites you keep leaving move down. Drag to set your own order.',
+                    style: TextStyle(fontSize: 12, color: cs.outline),
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Text(
@@ -306,6 +336,7 @@ class _SourcesPageState extends State<SourcesPage> {
                     final x = o.removeAt(from);
                     o.insert(to.clamp(0, o.length), x);
                     st.sourceOrder = o;
+                    st.manualOrder = true;
                     store.settingsChanged();
                   },
                   itemBuilder: (context, i) {

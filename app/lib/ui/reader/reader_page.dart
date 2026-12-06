@@ -9,6 +9,7 @@ import '../../models/models.dart';
 import '../../services/chapter_service.dart';
 import '../../services/library_jobs.dart';
 import '../../services/library_store.dart';
+import '../../services/source_quality.dart';
 import '../../sources/source.dart';
 import '../perf_badge.dart';
 import '../widgets.dart';
@@ -473,13 +474,10 @@ class _ReaderPageState extends State<ReaderPage> {
   void _switchSource(SourceID src) {
     final c = _currentChapter;
     final ch = _chapters[c];
-    store.prefer(src, ch.key, widget.seriesId);
+    store.prefer(src, ch.key, widget.seriesId, from: ch.chosen.source);
     final s = store.series[widget.seriesId];
     if (s == null) return;
-    final order = store.sourceOrder(s);
-    _chapters = [
-      for (final m in _chapters) MergedChapter(key: m.key, number: m.number, options: ChapterService.rank(m.options, order, s.chapterOverrides[m.key])),
-    ];
+    _chapters = SourceQuality.instance.apply(s, _chapters, store.sourceOrder(s));
     _reopen(c);
   }
 

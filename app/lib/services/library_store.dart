@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
 import '../sources/source.dart';
+import 'source_quality.dart';
 import 'sync_marks.dart';
 import 'tags.dart';
 
@@ -29,15 +30,52 @@ class AppSettings {
   bool preloadNextChapter = true;
   int downloadAhead = 2;
   LibrarySort librarySort = LibrarySort.lastRead;
+  UpdatesGroup updatesGroup = UpdatesGroup.day;
+  UpdatesSort updatesSort = UpdatesSort.newest;
   Map<SourceID, String> domainOverrides = {};
 
   /// Discover hides titles with no readable chapters in the reading language (on by default).
   bool hasChaptersOnly = true;
 
-  List<SourceID> get fullOrder => [
-    ...sourceOrder,
-    ...SourceRegistry.defaultOrder.where((id) => !sourceOrder.contains(id)),
-  ].where((id) => SourceRegistry.source(id) != null).toList();
+  /// Picks the sharpest, least compressed copy of each chapter (one sample page per copy, per title).
+  bool autoQuality = true;
+
+  /// True once the user drags the source list themselves; until then swaps shape the order.
+  bool manualOrder = false;
+
+  /// Per source: how often the user swapped TO it and AWAY from it.
+  Map<SourceID, (int, int)> sourceSwaps = {};
+
+  void recordSwap(SourceID from, SourceID to) {
+    if (from == to) return;
+    final t = sourceSwaps[to] ?? (0, 0);
+    sourceSwaps[to] = (t.$1 + 1, t.$2);
+    final f = sourceSwaps[from] ?? (0, 0);
+    sourceSwaps[from] = (f.$1, f.$2 + 1);
+  }
+
+  /// Sources you keep switching to go first; ones you keep leaving go last. Needs 3+ swaps per source.
+  static List<SourceID> learnedOrder(List<SourceID> base, Map<SourceID, (int, int)> swaps) {
+    double? consistency(SourceID id) {
+      final s = swaps[id];
+      if (s == null || s.$1 + s.$2 < 3) return null;
+      return s.$1 / (s.$1 + s.$2);
+    }
+
+    final liked = base.where((id) => (consistency(id) ?? 0.5) >= 0.67).toList()
+      ..sort((a, b) => swaps[b]!.$1.compareTo(swaps[a]!.$1));
+    final avoided = base.where((id) => (consistency(id) ?? 0.5) <= 0.33).toList()
+      ..sort((a, b) => swaps[a]!.$2.compareTo(swaps[b]!.$2));
+    return [...liked, ...base.where((id) => !liked.contains(id) && !avoided.contains(id)), ...avoided];
+  }
+
+  List<SourceID> get fullOrder {
+    final base = [
+      ...sourceOrder,
+      ...SourceRegistry.defaultOrder.where((id) => !sourceOrder.contains(id)),
+    ].where((id) => SourceRegistry.source(id) != null).toList();
+    return manualOrder ? base : learnedOrder(base, sourceSwaps);
+  }
 
   /// Enabled sources in the user's order. Sources added in app updates are appended.
   List<SourceID> get enabledOrder => fullOrder.where((id) => !disabledSources.contains(id)).toList();
@@ -63,8 +101,13 @@ class AppSettings {
     'preloadNextChapter': preloadNextChapter,
     'downloadAhead': downloadAhead,
     'librarySort': librarySort.name,
+    'updatesGroup': updatesGroup.name,
+    'updatesSort': updatesSort.name,
     'domainOverrides': domainOverrides,
     'hasChaptersOnly': hasChaptersOnly,
+    'autoQuality': autoQuality,
+    'manualOrder': manualOrder,
+    'sourceSwaps': {for (final e in sourceSwaps.entries) e.key: [e.value.$1, e.value.$2]},
   };
 
   static AppSettings fromJson(Map j) {
@@ -88,11 +131,21 @@ class AppSettings {
     s.preloadNextChapter = v<bool>('preloadNextChapter') ?? s.preloadNextChapter;
     s.downloadAhead = (v<num>('downloadAhead'))?.toInt() ?? s.downloadAhead;
     s.librarySort = LibrarySort.values.where((e) => e.name == v<String>('librarySort')).firstOrNull ?? s.librarySort;
+    s.updatesGroup = UpdatesGroup.values.where((e) => e.name == v<String>('updatesGroup')).firstOrNull ?? s.updatesGroup;
+    s.updatesSort = UpdatesSort.values.where((e) => e.name == v<String>('updatesSort')).firstOrNull ?? s.updatesSort;
     s.domainOverrides = {
       for (final e in ((v<Map>('domainOverrides')) ?? {}).entries)
         if (e.key is String && e.value is String) e.key as String: e.value as String,
     };
     s.hasChaptersOnly = v<bool>('hasChaptersOnly') ?? s.hasChaptersOnly;
+    s.autoQuality = v<bool>('autoQuality') ?? s.autoQuality;
+    // Older saves: an order that differs from the default was dragged by hand.
+    s.manualOrder = v<bool>('manualOrder') ?? !listEquals(s.sourceOrder, SourceRegistry.defaultOrder.where(s.sourceOrder.contains).toList());
+    s.sourceSwaps = {
+      for (final e in ((v<Map>('sourceSwaps')) ?? {}).entries)
+        if (e.key is String && e.value is List && (e.value as List).length == 2)
+          e.key as String: (((e.value as List)[0] as num).toInt(), ((e.value as List)[1] as num).toInt()),
+    };
     return s;
   }
 }
@@ -224,7 +277,9 @@ class LibraryStore extends ChangeNotifier {
   }
 
   /// The user picked a source: pin that chapter (if any) and remember the choice for the manga.
-  void prefer(SourceID source, String? chapterKey, String id) {
+  /// [from] is the source that was in use, so the swap can shape the default order.
+  void prefer(SourceID source, String? chapterKey, String id, {SourceID? from}) {
+    if (from != null && from != source) settings.recordSwap(from, source);
     mutate(id, (s) {
       if (chapterKey != null) s.chapterOverrides[chapterKey] = source;
       final current = s.preferredSources ?? settings.enabledOrder;
@@ -281,6 +336,20 @@ class LibraryStore extends ChangeNotifier {
     });
     if (index == all.length - 1) markUpdatesSeen(id);
   }
+
+  /// Marks one chapter read or unread, including the parts it was joined from.
+  void setRead(String id, MergedChapter c, bool read) => mutate(id, (s) {
+    if (read) {
+      s.readChapters.add(c.key);
+    } else {
+      s.readChapters.remove(c.key);
+      s.readChapters.removeAll(c.aliases);
+    }
+    markRead(id, c.key, read);
+    for (final k in c.aliases) {
+      markRead(id, k, read);
+    }
+  });
 
   void toggleRead(String id, String key) => mutate(id, (s) {
     final nowRead = !s.readChapters.remove(key);
@@ -348,11 +417,16 @@ class LibraryStore extends ChangeNotifier {
     final now = DateTime.now();
     s.chapterCount = chapters.length;
     s.latestChapter = chapters.last.number;
-    final keys = {for (final c in chapters) c.key};
+    // Aliases count as known, so a site's 10.1 + 10.2 joined into 10 isn't announced again.
+    final keys = {for (final c in chapters) ...{c.key, ...c.aliases}};
     List<MergedChapter> fresh;
     final known = s.knownChapters;
     if (known != null) {
-      fresh = chapters.where((c) => !known.contains(c.key)).toList();
+      fresh = chapters
+          .where((c) => !known.contains(c.key) && !c.aliases.any(known.contains))
+          // A copy only set apart as doubtful isn't new if its site's own number was already seen.
+          .where((c) => !(c.uncertain && c.sourceKeys.any(known.contains)))
+          .toList();
       s.knownChapters = known.union(keys);
     } else {
       final weekAgo = now.subtract(const Duration(days: 7));
@@ -363,7 +437,7 @@ class LibraryStore extends ChangeNotifier {
       final existing = {for (final u in updates) u.id};
       final add = [
         for (final c in fresh)
-          if (!s.readChapters.contains(c.key))
+          if (!s.isRead(c))
             ChapterUpdate(
               seriesId: id,
               chapterKey: c.key,
@@ -421,6 +495,7 @@ class LibraryStore extends ChangeNotifier {
     SourceConfig.contentRatings = [for (final r in settings.allowedRatings) r.name];
     SourceConfig.dataSaver = settings.dataSaver;
     SourceConfig.domainOverrides = settings.domainOverrides;
+    SourceQuality.enabled = settings.autoQuality;
   }
 
   void scheduleSave() {
