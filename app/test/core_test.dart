@@ -77,6 +77,21 @@ void main() {
     expect(Series.fromJson(s.toJson())!.readChapters, {'1', '2'});
   });
 
+  test('planning status survives a save and load', () {
+    final s = Series.fromJson({
+      'id': 'mangadex:abc',
+      'title': 'Test',
+      'links': [
+        {'source': 'mangadex', 'ref': 'abc', 'title': 'Test'},
+      ],
+      'inLibrary': true,
+      'readStatus': 'planning',
+    })!;
+    expect(s.readStatus, ReadStatus.planning);
+    expect(ReadStatus.planning.label, 'Planning to Read');
+    expect(Series.fromJson(s.toJson())!.readStatus, ReadStatus.planning);
+  });
+
   test('dates and page finders', () {
     expect(Soup.parseDate('March 5, 2024'), DateTime(2024, 3, 5));
     expect(Soup.parseDate('2024-03-05')?.day, 5);

@@ -116,12 +116,14 @@ Color statusColor(ReadStatus s) => switch (s) {
   ReadStatus.reading => Colors.blue,
   ReadStatus.read => Colors.green,
   ReadStatus.dropped => Colors.grey,
+  ReadStatus.planning => Colors.orange,
 };
 
 IconData statusIcon(ReadStatus? s) => switch (s) {
   ReadStatus.reading => Icons.menu_book,
   ReadStatus.read => Icons.check_circle_outline,
   ReadStatus.dropped => Icons.cancel_outlined,
+  ReadStatus.planning => Icons.bookmark_add_outlined,
   null => Icons.radio_button_unchecked,
 };
 
