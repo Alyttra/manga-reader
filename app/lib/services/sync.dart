@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 
@@ -35,6 +36,14 @@ class Sync extends ChangeNotifier {
 
   bool busy = false;
   String? error;
+
+  /// What the running sync is doing, shown on the Account screen.
+  String stage = '';
+
+  void _at(String what) {
+    stage = what;
+    notifyListeners();
+  }
   DateTime? get lastSynced {
     final ms = (KV.get<Map>(_kState)?['at'] as num?)?.toInt();
     return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
@@ -107,12 +116,15 @@ class Sync extends ChangeNotifier {
 
   Future<void> _once() async {
     final uid = Account.instance.info!.uid;
+    _at('Checking the account…');
     final token = await Account.instance.idToken();
     final state = Map<String, dynamic>.from(KV.get<Map>(_kState) ?? {});
+    _at('Checking the cloud copy…');
     final remote = await _remoteMeta(uid, token);
 
+    _at('Reading your library…');
     var local = payload();
-    var localHash = hashOf(local);
+    var localHash = await compute(hashOf, local);
     if (remote != null && remote.updateTime == state['remoteTime']) {
       // Nobody else saved since our last sync.
       if (localHash == state['pushedHash']) return;
@@ -124,16 +136,18 @@ class Sync extends ChangeNotifier {
       return;
     }
 
+    _at('Downloading the cloud copy…');
     final theirs = await _pull(uid, token, remote);
     final firstSync = state['settingsHash'] == null;
     if (firstSync) await Backup.writeAuto(reason: 'before-import'); // undo point for the first merge
     final localSettingsWin = !firstSync && settingsHash(local) != state['settingsHash'];
+    _at('Merging…');
     final merged = mergePayloads(local, theirs, localSettingsWin: localSettingsWin);
     await Backup.applyMerged(merged['library'] as Map, localSettingsWin ? null : theirs['prefs'] as Map?, theirs);
     SyncMarks.replace(Map<String, dynamic>.from(merged['marks'] as Map));
 
     local = payload();
-    localHash = hashOf(local);
+    localHash = await compute(hashOf, local);
     await _push(uid, token, local, localHash, precondition: remote);
   }
 
@@ -145,6 +159,8 @@ class Sync extends ChangeNotifier {
     b['marks'] = SyncMarks.all();
     return b;
   }
+
+  static List<int> _pack(Map p) => gzip.encode(utf8.encode(jsonEncode(p)));
 
   static String hashOf(Map p) => sha1.convert(utf8.encode(jsonEncode(p))).toString();
 
@@ -194,7 +210,9 @@ class Sync extends ChangeNotifier {
   }
 
   Future<void> _push(String uid, String token, Map local, String hash, {required _Meta? precondition}) async {
-    final data = gzip.encode(utf8.encode(jsonEncode(local)));
+    _at('Compressing…');
+    final data = await compute(_pack, local);
+    _at('Uploading ${(data.length / 1024).round()} KB…');
     final chunks = <List<int>>[
       for (var i = 0; i < data.length; i += chunkBytes) data.sublist(i, i + chunkBytes > data.length ? data.length : i + chunkBytes),
     ];

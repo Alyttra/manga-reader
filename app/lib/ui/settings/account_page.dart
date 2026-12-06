@@ -89,7 +89,9 @@ class _SignedIn extends StatelessWidget {
         const Divider(),
         ListTile(
           title: const Text('Last synced'),
-          subtitle: s.error == null ? null : Text(s.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          subtitle: s.error != null
+              ? Text(s.error!, style: TextStyle(color: Theme.of(context).colorScheme.error))
+              : (s.busy && s.stage.isNotEmpty ? Text(s.stage) : null),
           trailing: s.busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : Text(_ago(s.lastSynced)),
         ),
         ListTile(leading: const Icon(Icons.sync), title: const Text('Sync now'), onTap: s.busy ? null : s.sync),
