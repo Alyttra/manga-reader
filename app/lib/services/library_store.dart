@@ -28,6 +28,8 @@ class AppSettings {
   bool preloadNextChapter = true;
   int downloadAhead = 2;
   LibrarySort librarySort = LibrarySort.lastRead;
+  UpdatesGroup updatesGroup = UpdatesGroup.day;
+  UpdatesSort updatesSort = UpdatesSort.newest;
   Map<SourceID, String> domainOverrides = {};
 
   /// Discover hides titles with no readable chapters in the reading language (on by default).
@@ -62,6 +64,8 @@ class AppSettings {
     'preloadNextChapter': preloadNextChapter,
     'downloadAhead': downloadAhead,
     'librarySort': librarySort.name,
+    'updatesGroup': updatesGroup.name,
+    'updatesSort': updatesSort.name,
     'domainOverrides': domainOverrides,
     'hasChaptersOnly': hasChaptersOnly,
   };
@@ -87,6 +91,8 @@ class AppSettings {
     s.preloadNextChapter = v<bool>('preloadNextChapter') ?? s.preloadNextChapter;
     s.downloadAhead = (v<num>('downloadAhead'))?.toInt() ?? s.downloadAhead;
     s.librarySort = LibrarySort.values.where((e) => e.name == v<String>('librarySort')).firstOrNull ?? s.librarySort;
+    s.updatesGroup = UpdatesGroup.values.where((e) => e.name == v<String>('updatesGroup')).firstOrNull ?? s.updatesGroup;
+    s.updatesSort = UpdatesSort.values.where((e) => e.name == v<String>('updatesSort')).firstOrNull ?? s.updatesSort;
     s.domainOverrides = {
       for (final e in ((v<Map>('domainOverrides')) ?? {}).entries)
         if (e.key is String && e.value is String) e.key as String: e.value as String,

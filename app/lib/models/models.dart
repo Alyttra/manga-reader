@@ -202,6 +202,28 @@ enum LibrarySort {
   final String label;
 }
 
+/// How the Updates tab groups new chapters.
+enum UpdatesGroup {
+  day('By day'),
+  title('By title');
+
+  const UpdatesGroup(this.label);
+  final String label;
+}
+
+/// Updates tab order. Title and most-new only apply when grouped by title.
+enum UpdatesSort {
+  newest('Newest first'),
+  oldest('Oldest first'),
+  title('Title A–Z'),
+  mostNew('Most new chapters');
+
+  const UpdatesSort(this.label);
+  final String label;
+
+  bool get byTitleOnly => this == title || this == mostNew;
+}
+
 enum ReadStatus {
   reading('Reading'),
   read('Read'),
