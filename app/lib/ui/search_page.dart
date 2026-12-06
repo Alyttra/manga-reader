@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../models/models.dart';
 import '../services/chapter_service.dart';
 import '../services/discover_model.dart';
 import '../services/library_store.dart';
 import '../services/mal.dart';
 import '../services/tags.dart';
 import '../sources/source.dart';
+import 'recommendations_page.dart';
 import 'series_page.dart';
 import 'widgets.dart';
 
@@ -316,6 +318,15 @@ class _DiscoverViewState extends State<DiscoverView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.tonalIcon(
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RecommendationsPage())),
+              icon: const Icon(Icons.auto_awesome),
+              label: const Text('For you'),
+            ),
+          ),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 6,
             runSpacing: 6,
@@ -613,7 +624,7 @@ class _TagSheetState extends State<TagSheet> {
         builder: (context, _) => SafeArea(
           child: ReorderableListView(
             shrinkWrap: true,
-            onReorder: model.movePreset,
+            onReorderItem: model.movePreset,
             children: [
               for (final p in model.presets)
                 ListTile(

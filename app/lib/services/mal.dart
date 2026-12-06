@@ -121,6 +121,30 @@ class MyAnimeList {
     return out;
   }
 
+  /// MyAnimeList's reader recommendations for one title ("if you liked X"), most votes first.
+  /// The list only carries a title and cover, so scores and levels are filled in elsewhere.
+  static Future<List<RatedManga>> similar(int id) async {
+    final r = await _get(Uri.parse('$api/manga/$id/recommendations'));
+    final out = <RatedManga>[];
+    final seen = <int>{};
+    for (final rec in (r['data'] as List? ?? [])) {
+      final m = rec['entry'] as Map?;
+      if (m == null || m['mal_id'] == null) continue;
+      final mid = (m['mal_id'] as num).toInt();
+      if (mid == id || !seen.add(mid)) continue;
+      final img = m['images']?['jpg'];
+      out.add(
+        RatedManga(
+          malId: mid,
+          title: '${m['title']}',
+          allTitles: ['${m['title']}'],
+          coverUrl: (img?['large_image_url'] ?? img?['image_url']) as String?,
+        ),
+      );
+    }
+    return out;
+  }
+
   static List<String> _names(dynamic l) => [for (final g in (l as List? ?? [])) '${g['name']}'];
 
   static RatedManga rated(Map m) {

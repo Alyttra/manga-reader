@@ -24,6 +24,9 @@ class KV {
     }
   }
 
+  /// A copy of every stored key.
+  static Map<String, dynamic> all() => Map.of(_data);
+
   static T? get<T>(String key) {
     final v = _data[key];
     return v is T ? v : null;

@@ -12,6 +12,7 @@ import '../services/chapter_service.dart';
 import '../services/library_jobs.dart';
 import '../services/library_store.dart';
 import '../sources/source.dart';
+import 'settings/backup_page.dart';
 import 'widgets.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -144,6 +145,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DownloadsPage())),
               ),
               _footer('Downloaded chapters are separate and are kept until you delete them in Downloads.'),
+              _section('Backup'),
+              ListTile(
+                title: const Text('Backup and restore'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupPage())),
+              ),
+              _footer('Your library, progress, folders and settings, saved to a file. A copy is also made automatically every day.'),
               _section('About'),
               ListTile(title: const Text('Version'), trailing: Text(_version)),
               ListTile(title: const Text('Saved manga'), trailing: Text('${store.library.length}')),
@@ -275,6 +283,36 @@ class _SourcesPageState extends State<SourcesPage> {
                       )
                     : FilledButton.icon(onPressed: _checkAll, icon: const Icon(Icons.health_and_safety_outlined), label: const Text('Test all enabled sources')),
               ),
+              SwitchListTile(
+                title: const Text('Auto-pick best quality'),
+                subtitle: const Text('Checks one sample page per site and group, once per title, and reads the sharpest copy first. Your own picks always win.'),
+                value: st.autoQuality,
+                onChanged: (v) {
+                  st.autoQuality = v;
+                  store.settingsChanged();
+                },
+              ),
+              if (st.manualOrder)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.auto_graph),
+                    label: const Text('Let my source swaps sort this list'),
+                    onPressed: () {
+                      st.manualOrder = false;
+                      st.sourceOrder = SourceRegistry.defaultOrder;
+                      store.settingsChanged();
+                    },
+                  ),
+                )
+              else if (st.sourceSwaps.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(
+                    'Sorted by your source swaps: sites you keep switching to move up, sites you keep leaving move down. Drag to set your own order.',
+                    style: TextStyle(fontSize: 12, color: cs.outline),
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Text(
@@ -285,11 +323,12 @@ class _SourcesPageState extends State<SourcesPage> {
               Expanded(
                 child: ReorderableListView.builder(
                   itemCount: order.length,
-                  onReorder: (from, to) {
+                  onReorderItem: (from, to) {
                     final o = [...order];
                     final x = o.removeAt(from);
-                    o.insert(to > from ? to - 1 : to, x);
+                    o.insert(to.clamp(0, o.length), x);
                     st.sourceOrder = o;
+                    st.manualOrder = true;
                     store.settingsChanged();
                   },
                   itemBuilder: (context, i) {

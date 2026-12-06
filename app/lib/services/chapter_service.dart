@@ -9,6 +9,7 @@ import '../core/http.dart';
 import '../core/kv.dart';
 import '../models/models.dart';
 import '../sources/source.dart';
+import 'chapter_merge.dart';
 
 /// One search result: the same manga from every site that has it.
 class SearchResult {
@@ -86,48 +87,15 @@ class ChapterService {
   }
 
   /// One list, one entry per chapter, each filled from the best source that has it.
+  /// Sites that number chapters differently are lined up first (see ChapterMerger).
   static List<MergedChapter> merge(
     Map<SourceID, List<SourceChapter>> lists,
     List<SourceID> order,
     Map<String, SourceID> overrides,
-  ) {
-    final groups = <String, List<SourceChapter>>{};
-    for (final list in lists.values) {
-      for (final c in list) {
-        (groups[c.mergeKey] ??= []).add(c);
-      }
-    }
-    final merged = [
-      for (final e in groups.entries)
-        MergedChapter(
-          key: e.key,
-          number: e.value.map((c) => c.number).whereType<double>().firstOrNull,
-          options: rank(e.value, order, overrides[e.key]),
-        ),
-    ];
-    merged.sort((a, b) {
-      if (a.number != null && b.number != null) return a.number!.compareTo(b.number!);
-      if (a.number != null) return -1;
-      if (b.number != null) return 1;
-      return a.key.compareTo(b.key);
-    });
-    return merged;
-  }
+  ) => ChapterMerger.merge(lists, order, overrides, name: SourceRegistry.name);
 
-  static List<SourceChapter> rank(List<SourceChapter> options, List<SourceID> order, SourceID? pinned) {
-    int score(SourceChapter c) {
-      if (c.source == pinned) return -1;
-      final i = order.indexOf(c.source);
-      return i < 0 ? 1000 : i;
-    }
-
-    final indexed = options.indexed.toList()
-      ..sort((a, b) {
-        final c = score(a.$2).compareTo(score(b.$2));
-        return c != 0 ? c : a.$1.compareTo(b.$1);
-      });
-    return [for (final e in indexed) e.$2];
-  }
+  static List<SourceChapter> rank(List<SourceChapter> options, List<SourceID> order, SourceID? pinned) =>
+      ChapterMerger.rank(options, order, pinned);
 
   /// Loads a chapter's pages, falling back to the next source if the first one fails.
   static Future<(SourceChapter, List<PageRef>)> pages(MergedChapter chapter) async {
@@ -136,7 +104,13 @@ class ChapterService {
       final src = SourceRegistry.source(option.source);
       if (src == null) continue;
       try {
-        final pages = await withTimeout(30, () => src.pages(option));
+        final pages = <PageRef>[];
+        // A split chapter joined back together: every part, in order, or this copy fails.
+        for (final part in option.parts ?? [option]) {
+          final got = await SourceStats.instance.timed(option.source, () => withTimeout(30, () => src.pages(part)));
+          if (got.isEmpty && option.parts != null) throw SourceError.noPages();
+          pages.addAll(got);
+        }
         if (pages.isNotEmpty) return (option, pages);
         lastError = SourceError.noPages();
       } catch (e) {
