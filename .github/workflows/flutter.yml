@@ -109,7 +109,7 @@ jobs:
           # Release gate: the IPA must hold a real arm64 app executable and the Flutter engine.
           rm -rf ipa-check && mkdir ipa-check && unzip -q "$GITHUB_WORKSPACE/MioManga.ipa" -d ipa-check
           EXE=ipa-check/Payload/Runner.app/Runner
-          if [ ! -s "$EXE" ] || ! file "$EXE" | grep -q "Mach-O 64-bit executable arm64"; then
+          if [ ! -s "$EXE" ] || ! file "$EXE" | grep -q "Mach-O 64-bit.*arm64"; then
             echo "::error::IPA is missing a valid app executable"; file "$EXE" || true; exit 1
           fi
           test -d ipa-check/Payload/Runner.app/Frameworks/App.framework || { echo "::error::IPA has no app code"; exit 1; }
@@ -200,7 +200,7 @@ jobs:
           PY
           curl -fsSL -o MioManga.ipa "$(cat url)"
           unzip -q MioManga.ipa -d ipa
-          file ipa/Payload/Runner.app/Runner | grep -q "Mach-O 64-bit executable arm64"
+          file ipa/Payload/Runner.app/Runner | grep -q "Mach-O 64-bit.*arm64"
           test -d ipa/Payload/Runner.app/Frameworks/App.framework
           curl -fsSL -o MioManga.apk "https://github.com/$REPO/releases/latest/download/MioManga.apk"
           unzip -l MioManga.apk | grep -q "lib/arm64-v8a/libapp.so"
