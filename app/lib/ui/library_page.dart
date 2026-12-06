@@ -5,6 +5,7 @@ import '../models/models.dart';
 import '../services/library_jobs.dart';
 import '../services/library_store.dart';
 import '../services/tags.dart';
+import 'history_page.dart';
 import 'series_page.dart';
 import 'widgets.dart';
 
@@ -87,6 +88,11 @@ class _LibraryPageState extends State<LibraryPage> {
                   )
                 : Text(_title),
             actions: [
+              IconButton(
+                tooltip: 'History',
+                icon: const Icon(Icons.history),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HistoryPage())),
+              ),
               IconButton(
                 icon: Icon(_searching ? Icons.close : Icons.search),
                 onPressed: () => setState(() {

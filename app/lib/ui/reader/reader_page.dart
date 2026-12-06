@@ -7,6 +7,7 @@ import '../../core/http.dart';
 import '../../core/net_image.dart';
 import '../../models/models.dart';
 import '../../services/chapter_service.dart';
+import '../../services/history_store.dart';
 import '../../services/library_jobs.dart';
 import '../../services/library_store.dart';
 import '../../services/source_quality.dart';
@@ -92,6 +93,7 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void dispose() {
     _commit();
+    HistoryStore.instance.close();
     _commitTimer?.cancel();
     _toastTimer?.cancel();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -134,6 +136,7 @@ class _ReaderPageState extends State<ReaderPage> {
         _lastChapterSeen = widget.start;
         _pager = PageController(initialPage: startPage);
       });
+      _historyOpen(widget.start, startPage, items.length);
       if (_strip && startPage > 0) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_scroll.hasClients) _scroll.jumpTo(_offsetOf(startPage, _pageWidth));
@@ -304,12 +307,37 @@ class _ReaderPageState extends State<ReaderPage> {
       if (c != _lastChapterSeen) {
         if (_lastChapterSeen >= 0 && c > _lastChapterSeen) _markRead(_lastChapterSeen);
         _lastChapterSeen = c;
+        final it = all[idx];
+        _historyOpen(c, it.pageIndex, it.isDivider ? null : it.pageCount);
         _commit();
         _downloadAhead();
         _showToast(_chapters[c].displayTitle);
       }
     }
+    _historyPage(idx);
     if (_controls) setState(() {});
+  }
+
+  // ---- reading history ----
+
+  /// Starts (or continues) the history entry for chapter [c].
+  void _historyOpen(int c, int page, int? pageCount) {
+    final s = store.series[widget.seriesId];
+    if (s == null || c < 0 || c >= _chapters.length) return;
+    final ch = _chapters[c];
+    // No source in _loadedFrom means a downloaded copy; credit the chapter's chosen site.
+    HistoryStore.instance.open(series: s, chapter: ch, source: _loadedFrom[c] ?? ch.chosen.source, pageCount: pageCount, page: page);
+  }
+
+  void _historyPage(int idx) {
+    final all = _all;
+    if (idx >= all.length) return;
+    final it = all[idx];
+    if (it.isDivider) {
+      HistoryStore.instance.finish();
+    } else {
+      HistoryStore.instance.page(it.pageIndex, pageCount: it.pageCount);
+    }
   }
 
   bool _preloadQueued = false;

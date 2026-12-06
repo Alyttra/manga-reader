@@ -7,8 +7,10 @@ import 'package:material_ui/material_ui.dart';
 import 'core/frame_stats.dart';
 import 'core/kv.dart';
 import 'services/backup.dart';
+import 'services/history_store.dart';
 import 'services/library_jobs.dart';
 import 'services/library_store.dart';
+import 'services/manual_import.dart';
 import 'services/sync.dart';
 import 'ui/library_page.dart';
 import 'ui/search_page.dart';
@@ -32,6 +34,17 @@ Future<void> main() async {
   FrameStats.instance;
   await KV.init();
   await LibraryStore.instance.load();
+  await HistoryStore.instance.load();
+  Backup.register(
+    'history',
+    BackupPart(
+      export: HistoryStore.instance.toJson,
+      import: (j, mode) async {
+        if (mode == ImportMode.replace) HistoryStore.instance.clear();
+        await HistoryStore.instance.mergeJson(j);
+      },
+    ),
+  );
   await DownloadManager.instance.init();
   Backup.start();
   Sync.instance.start();
@@ -77,6 +90,7 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     LibraryUpdater.instance.checkIfStale();
+    ManualImport.instance.resumePending();
   }
 
   @override
@@ -91,6 +105,7 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
       LibraryUpdater.instance.checkIfStale();
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
       LibraryStore.instance.save();
+      HistoryStore.instance.save();
       KV.flush();
     }
   }

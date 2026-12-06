@@ -302,6 +302,9 @@ class Series {
   DateTime? genresChecked;
   Set<String>? knownChapters;
 
+  /// Chapter typed in Manual Library Import, waiting to be matched once chapters load.
+  double? importChapter;
+
   SourceManga? link(SourceID source) => links.where((l) => l.source == source).firstOrNull;
 
   void setLink(SourceManga m) {
@@ -368,6 +371,7 @@ class Series {
     'genres': genres,
     if (genresChecked != null) 'genresChecked': dateToJson(genresChecked),
     if (knownChapters != null) 'knownChapters': knownChapters!.toList(),
+    if (importChapter != null) 'importChapter': importChapter,
   };
 
   /// Tolerant: unknown or missing fields never wipe a saved library.
@@ -405,7 +409,8 @@ class Series {
       ..readStatus = ReadStatus.parse(j['readStatus'] as String?)
       ..genres = _strings(j['genres'])
       ..genresChecked = dateFromJson(j['genresChecked'])
-      ..knownChapters = j['knownChapters'] is List ? _strings(j['knownChapters']).toSet() : null;
+      ..knownChapters = j['knownChapters'] is List ? _strings(j['knownChapters']).toSet() : null
+      ..importChapter = (j['importChapter'] as num?)?.toDouble();
     return s;
   }
 }

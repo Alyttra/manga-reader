@@ -337,6 +337,63 @@ class LibraryStore extends ChangeNotifier {
     if (index == all.length - 1) markUpdatesSeen(id);
   }
 
+  // ---- Manual Library Import ----
+
+  /// Saves a title as Reading and remembers the chapter the user is on. Chapters are matched
+  /// later (see [applyImport]), so typing a number never waits on a chapter list.
+  Series manualImport(List<SourceManga> links, double chapter) {
+    final s = resolve(links);
+    s.importChapter = chapter;
+    // Counts as read now, so it sorts with recent titles and wins over older backups.
+    s.lastRead = DateTime.now();
+    setStatus(ReadStatus.reading, s.id);
+    return s;
+  }
+
+  /// The chapter to continue from: the one closest to the typed number rounded to a whole
+  /// number (45.6 → 46). Ties go to the earlier chapter, so nothing unread is skipped.
+  static int? matchImport(List<MergedChapter> chapters, double typed) {
+    final want = typed.roundToDouble();
+    int? best;
+    var bestGap = double.infinity;
+    var bestWhole = false;
+    for (var i = 0; i < chapters.length; i++) {
+      final n = chapters[i].number;
+      if (n == null) continue;
+      final gap = (n - want).abs();
+      // A whole-numbered chapter beats a .5 at the same distance.
+      final whole = n == n.roundToDouble();
+      if (gap < bestGap || (gap == bestGap && whole && !bestWhole)) {
+        best = i;
+        bestGap = gap;
+        bestWhole = whole;
+      }
+    }
+    return best;
+  }
+
+  /// Applies a pending import: every chapter before the matched one is read, and Continue
+  /// reading starts at the matched chapter. Returns the matched chapter, or null if nothing was pending.
+  MergedChapter? applyImport(String id, List<MergedChapter> chapters) {
+    final s = series[id];
+    final typed = s?.importChapter;
+    if (s == null || typed == null || chapters.isEmpty) return null;
+    final i = matchImport(chapters, typed) ?? 0;
+    mutate(id, (s) {
+      s.readChapters.addAll(chapters.take(i).map((c) => c.key));
+      // The typed chapter and everything after it are unread, even if marked before.
+      for (final c in chapters.skip(i)) {
+        s.readChapters.remove(c.key);
+        s.readChapters.removeAll(c.aliases);
+      }
+      s.lastChapterKey = chapters[i].key;
+      s.lastPageIndex = 0;
+      s.lastPageCount = null;
+      s.importChapter = null;
+    });
+    return chapters[i];
+  }
+
   /// Marks one chapter read or unread, including the parts it was joined from.
   void setRead(String id, MergedChapter c, bool read) => mutate(id, (s) {
     if (read) {

@@ -14,6 +14,7 @@ import '../services/library_store.dart';
 import '../sources/source.dart';
 import 'settings/account_page.dart';
 import 'settings/backup_page.dart';
+import 'settings/manual_import_page.dart';
 import 'widgets.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -160,6 +161,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupPage())),
               ),
               _footer('Your library, progress, folders and settings, saved to a file. A copy is also made automatically every day.'),
+              ListTile(
+                title: const Text('Manual Library Import'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ManualImportPage())),
+              ),
+              _footer("Coming from another app? Search each title and type the chapter you're on."),
               _section('About'),
               ListTile(title: const Text('Version'), trailing: Text(_version)),
               ListTile(title: const Text('Saved manga'), trailing: Text('${store.library.length}')),
