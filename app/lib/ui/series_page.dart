@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/http.dart';
@@ -6,6 +8,7 @@ import '../services/chapter_service.dart';
 import '../services/library_jobs.dart';
 import '../services/library_store.dart';
 import '../services/mal.dart';
+import '../services/source_quality.dart';
 import '../services/tags.dart';
 import '../sources/source.dart';
 import 'author_page.dart';
@@ -42,19 +45,22 @@ class _SeriesPageState extends State<SeriesPage> {
   void initState() {
     super.initState();
     store.addListener(_remerge);
+    SourceQuality.instance.addListener(_remerge);
     _start();
   }
 
   @override
   void dispose() {
     store.removeListener(_remerge);
+    SourceQuality.instance.removeListener(_remerge);
     super.dispose();
   }
 
   void _remerge() {
     final s = _s;
     if (s == null || !mounted) return;
-    setState(() => _chapters = ChapterService.merge(_lists, store.sourceOrder(s), s.chapterOverrides));
+    final order = store.sourceOrder(s);
+    setState(() => _chapters = SourceQuality.instance.apply(s, ChapterService.merge(_lists, order, s.chapterOverrides), order));
   }
 
   Future<void> _start() async {
@@ -111,20 +117,22 @@ class _SeriesPageState extends State<SeriesPage> {
     setState(() => _loading = false);
     _maybeAutoContinue();
     if (_s?.inLibrary == true) LibraryUpdater.instance.fillGenresFor(widget.seriesId);
+    // Checks one sample page per copy, once per title, so the sharpest copy is picked first.
+    unawaited(SourceQuality.instance.probeIfNeeded(widget.seriesId, _chapters));
   }
 
   /// Exactly where you stopped: same chapter and page. Moves on only when that chapter was finished.
   (String, int, int)? _continueTarget(Series s, List<MergedChapter> chapters) {
     if (chapters.isEmpty) return null;
     final key = s.lastChapterKey;
-    final i = key == null ? -1 : chapters.indexWhere((c) => c.key == key);
+    final i = key == null ? -1 : chapters.indexWhere((c) => c.matchesKey(key));
     if (i >= 0) {
-      final finished = s.lastPageCount != null ? s.lastPageIndex >= s.lastPageCount! - 1 : s.readChapters.contains(key);
+      final finished = s.lastPageCount != null ? s.lastPageIndex >= s.lastPageCount! - 1 : s.isRead(chapters[i]);
       if (finished && i + 1 < chapters.length) return ('Continue: ${chapters[i + 1].displayTitle}', i + 1, 0);
       final page = s.lastPageIndex > 0 ? ', page ${s.lastPageIndex + 1}' : '';
       return ('Continue: ${chapters[i].displayTitle}$page', i, s.lastPageIndex);
     }
-    final first = chapters.indexWhere((c) => !s.readChapters.contains(c.key));
+    final first = chapters.indexWhere((c) => !s.isRead(c));
     return ('Start reading', first < 0 ? 0 : first, 0);
   }
 
@@ -197,7 +205,7 @@ class _SeriesPageState extends State<SeriesPage> {
   Widget _header(Series s, List<MergedChapter> chapters) {
     final cs = Theme.of(context).colorScheme;
     final target = _continueTarget(s, chapters);
-    final unread = chapters.where((c) => !s.readChapters.contains(c.key)).length;
+    final unread = chapters.where((c) => !s.isRead(c)).length;
     final inFolders = store.folders.where((f) => f.seriesIds.contains(s.id)).length;
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -404,6 +412,7 @@ class _SeriesPageState extends State<SeriesPage> {
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (_bestSize(s, link.source) case final q?) Text('${q.width}px · ', style: TextStyle(color: cs.outline)),
                       if (_lists[link.source] != null) Text('${_lists[link.source]!.length} ch.', style: TextStyle(color: cs.outline)),
                       if (_failures[link.source] != null)
                         IconButton(
@@ -447,14 +456,14 @@ class _SeriesPageState extends State<SeriesPage> {
                     ),
                   TextButton.icon(
                     icon: const Icon(Icons.star_outline),
-                    label: Text('Preferred: ${preferred == null ? 'none' : SourceRegistry.name(preferred)}'),
+                    label: Text('Source: ${s.preferredSources == null || preferred == null ? 'automatic' : SourceRegistry.name(preferred)}'),
                     onPressed: () async {
                       final pick = await pickFrom<String>(
                         context,
-                        title: 'Preferred source for this manga',
+                        title: 'Source for this manga',
                         options: [
-                          for (final l in s.links) (SourceRegistry.name(l.source), l.source, l.source == preferred),
-                          ('Use global order', '', s.preferredSources == null),
+                          for (final l in s.links) (SourceRegistry.name(l.source), l.source, s.preferredSources != null && l.source == preferred),
+                          ('Automatic (best quality, then your source order)', '', s.preferredSources == null),
                         ],
                       );
                       if (pick == null) return;
@@ -464,16 +473,26 @@ class _SeriesPageState extends State<SeriesPage> {
                           s.chapterOverrides = {};
                         });
                       } else {
-                        store.prefer(pick, null, s.id);
+                        store.prefer(pick, null, s.id, from: preferred);
                       }
                     },
                   ),
+                  if (store.settings.autoQuality)
+                    TextButton.icon(
+                      icon: SourceQuality.instance.isChecking(s.id)
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.hd_outlined),
+                      label: Text(SourceQuality.instance.isChecking(s.id) ? 'Checking quality…' : 'Re-check quality'),
+                      onPressed: SourceQuality.instance.isChecking(s.id)
+                          ? null
+                          : () => SourceQuality.instance.probeIfNeeded(s.id, _chapters, force: true),
+                    ),
                 ],
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                 child: Text(
-                  'Chapters missing on your preferred source are filled in from the next one. Long-press a chapter to pick its source.',
+                  'Chapters missing on your chosen source are filled in from the next one. Long-press a chapter to pick its source.',
                   style: TextStyle(fontSize: 12, color: cs.outline),
                 ),
               ),
@@ -486,7 +505,7 @@ class _SeriesPageState extends State<SeriesPage> {
 
   Widget _chapterRow(Series s, MergedChapter ch, int index, List<MergedChapter> all) {
     final cs = Theme.of(context).colorScheme;
-    final read = s.readChapters.contains(ch.key);
+    final read = s.isRead(ch);
     final date = ch.chosen.date;
     return ListTile(
       title: Text(
@@ -499,18 +518,51 @@ class _SeriesPageState extends State<SeriesPage> {
         spacing: 6,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
+          if (ch.uncertain)
+            Tooltip(
+              message: 'Might be a duplicate or misnumbered. Long-press for details.',
+              child: Icon(Icons.help_outline, size: 16, color: cs.tertiary),
+            ),
           SourceBadge(ch.chosen.source),
           if (ch.sources.length > 1) Text('+${ch.sources.length - 1}', style: const TextStyle(fontSize: 11)),
+          if (ch.chosen.parts != null) Text('${ch.chosen.parts!.length} parts', style: const TextStyle(fontSize: 12)),
           if (ch.chosen.group != null) Text(ch.chosen.group!, style: const TextStyle(fontSize: 12)),
           if (date != null) Text('${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}', style: const TextStyle(fontSize: 12)),
-          if (s.lastChapterKey == ch.key && s.lastPageIndex > 0)
+          if (ch.matchesKey(s.lastChapterKey) && s.lastPageIndex > 0)
             Text('Page ${s.lastPageIndex + 1}', style: TextStyle(fontSize: 12, color: cs.primary)),
         ],
       ),
       trailing: _downloadIndicator(s, ch),
-      onTap: () => _open(index, s.lastChapterKey == ch.key ? s.lastPageIndex : 0),
+      onTap: () => _open(index, ch.matchesKey(s.lastChapterKey) ? s.lastPageIndex : 0),
       onLongPress: () => _chapterMenu(s, ch, index, all),
     );
+  }
+
+  /// The sharpest checked copy from this site, for the Sources card.
+  CopyQuality? _bestSize(Series s, SourceID source) {
+    final m = SourceQuality.instance.forSeries(s.id);
+    return m.entries.where((e) => e.key.startsWith('$source|')).map((e) => e.value).fold<CopyQuality?>(
+      null,
+      (a, b) => a == null || b.width > a.width ? b : a,
+    );
+  }
+
+  /// "1400×2000 · Best quality" in the chapter's Read from list.
+  Widget? _copyLabel(Series s, MergedChapter ch, SourceID src) {
+    final copy = ch.options.firstWhere((o) => o.source == src);
+    final q = SourceQuality.instance.of(s.id, copy);
+    final parts = [
+      ?copy.group,
+      if (q != null) q.label,
+    ];
+    final best = q != null && store.settings.autoQuality && _isBest(s, ch, copy);
+    if (parts.isEmpty && !best) return null;
+    return Text([...parts, if (best) '★ Best quality'].join(' · '), style: const TextStyle(fontSize: 13));
+  }
+
+  bool _isBest(Series s, MergedChapter ch, SourceChapter copy) {
+    final ranked = SourceQuality.rank(ch.options, store.sourceOrder(s), quality: (c) => SourceQuality.instance.of(s.id, c), unreliable: SourceStats.instance.isSlow);
+    return ranked.first.source == copy.source;
   }
 
   Widget _downloadIndicator(Series s, MergedChapter ch) {
@@ -529,7 +581,7 @@ class _SeriesPageState extends State<SeriesPage> {
   }
 
   Future<void> _chapterMenu(Series s, MergedChapter ch, int index, List<MergedChapter> all) async {
-    final read = s.readChapters.contains(ch.key);
+    final read = s.isRead(ch);
     final downloaded = downloads.isDownloaded(s.id, ch.key);
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -539,11 +591,20 @@ class _SeriesPageState extends State<SeriesPage> {
           shrinkWrap: true,
           children: [
             Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 4), child: Text(ch.displayTitle, style: Theme.of(context).textTheme.titleMedium)),
+            for (final d in ch.doubts)
+              ListTile(dense: true, leading: const Icon(Icons.help_outline), title: Text(d)),
+            if (ch.sources.length == 1 && ch.chosen.note != null)
+              ListTile(dense: true, leading: SourceBadge(ch.chosen.source), title: Text(ch.chosen.note!)),
             if (ch.sources.length > 1) ...[
               const Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, 0), child: Text('Read from', style: TextStyle(fontWeight: FontWeight.w600))),
               for (final src in ch.sources)
                 ListTile(
                   leading: SourceBadge(src),
+                  title: _copyLabel(s, ch, src),
+                  subtitle: switch (ch.options.firstWhere((o) => o.source == src).note) {
+                    final String n => Text(n),
+                    _ => null,
+                  },
                   trailing: src == ch.chosen.source ? const Icon(Icons.check) : null,
                   onTap: () => Navigator.pop(context, 'src:$src'),
                 ),
@@ -575,9 +636,9 @@ class _SeriesPageState extends State<SeriesPage> {
     );
     if (action == null) return;
     if (action.startsWith('src:')) {
-      store.prefer(action.substring(4), ch.key, s.id);
+      store.prefer(action.substring(4), ch.key, s.id, from: ch.chosen.source);
     } else if (action == 'toggle') {
-      store.toggleRead(s.id, ch.key);
+      store.setRead(s.id, ch, !read);
     } else if (action == 'upto') {
       store.markReadThrough(s.id, all, index);
     } else if (action == 'delete') {
