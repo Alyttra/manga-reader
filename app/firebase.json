@@ -1,6 +1,6 @@
 {
-  "FIREBASE_API_KEY": "",
-  "FIREBASE_PROJECT_ID": "",
-  "GOOGLE_WEB_CLIENT_ID": "",
-  "GOOGLE_IOS_CLIENT_ID": ""
+  "FIREBASE_API_KEY": "AIzaSyBJTexyG4vg1S7PsFq3bPCuwNYdyPN6vg0",
+  "FIREBASE_PROJECT_ID": "mio-manga",
+  "GOOGLE_WEB_CLIENT_ID": "961710156498-33n7ab1fj03js9mcavtdjqqn5g0ndp4s.apps.googleusercontent.com",
+  "GOOGLE_IOS_CLIENT_ID": "961710156498-4psrjqavih8tujaggi1lmf9e0ma4ourb.apps.googleusercontent.com"
 }
