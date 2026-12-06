@@ -75,8 +75,6 @@ class SourceRegistry {
     MangaDexSource(),
     WeebCentralSource(),
     MangaFoxSource(),
-    NatoSource(id: 'natomanga', name: 'Natomanga', defaultBaseUrl: 'https://www.manganami.com'),
-    NatoSource(id: 'mangakakalot', name: 'MangaKakalot', defaultBaseUrl: 'https://www.kakamanga.com'),
     MadaraSource(id: 'mangaread', name: 'MangaRead', defaultBaseUrl: 'https://www.mangaread.org'),
     MadaraSource(
       id: 'toonily',
@@ -85,19 +83,32 @@ class SourceRegistry {
       mangaPath: 'webtoon',
       isAdult: true,
     ),
-    Manga18fxSource(),
-    ThemesiaSource(id: 'mangagalaxy', name: 'Manga Galaxy', defaultBaseUrl: 'https://mangagalaxy.org'),
     ThemesiaSource(id: 'rizzcomic', name: 'Rizz Fables', defaultBaseUrl: 'https://rizzfables.com', mangaPath: 'series'),
     ThemesiaSource(id: 'kingofshojo', name: 'King of Shojo', defaultBaseUrl: 'https://kingofshojo.com'),
+    Manga18fxSource(),
+  ];
+
+  /// Sites removed from the app because they no longer work. Saved libraries may still mention them.
+  static const Set<SourceID> retired = {'natomanga', 'mangakakalot', 'mangagalaxy'};
+
+  /// The default order before the sites above were removed. A saved order equal to this was never dragged by hand.
+  static const List<SourceID> _legacyOrder = [
+    'mangadex', 'weebcentral', 'mangafox', 'natomanga', 'mangakakalot', 'mangaread', 'toonily',
+    'manga18fx', 'mangagalaxy', 'rizzcomic', 'kingofshojo',
   ];
 
   static final Map<SourceID, MangaSource> _byId = {for (final s in all) s.id: s};
 
   static MangaSource? source(SourceID id) => _byId[id];
   static String name(SourceID id) => _byId[id]?.name ?? id;
+  /// True when [order] (ignoring retired sites) is the old untouched default, so it can move to the new default.
+  static bool isLegacyDefault(List<SourceID> order) {
+    final o = order.where((id) => !retired.contains(id)).toList();
+    final l = _legacyOrder.where((id) => !retired.contains(id)).toList();
+    return o.length == l.length && [for (var i = 0; i < o.length; i++) o[i] == l[i]].every((x) => x);
+  }
+
   static List<SourceID> get defaultOrder => [for (final s in all) s.id];
-  static Set<SourceID> get defaultDisabled => {
-    for (final s in all)
-      if (s.isAdult) s.id,
-  };
+  /// New installs start with every listed site on, matching the maintainer's setup.
+  static Set<SourceID> get defaultDisabled => {};
 }
