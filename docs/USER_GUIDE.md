@@ -24,8 +24,7 @@ A quick tour of what the app does, with the parts that are different from other 
 - Mio Manga pulls from many manga sites at once (MangaDex plus lots of others). **Each title shows up once**, even if it exists on multiple sites.
 - Chapters are merged from every site that has them. If one site is missing a chapter, another fills the gap.
 - On a title's page, **Read from** (or tap a chapter's source badge) lets you pick which site to read that chapter from. If you swap a title to a different site, Mio remembers it.
-- **Find on another site** links a title to a copy on a site that missed it.
-- **Auto-pick best quality** (Settings) checks a sample page from each site and reads the sharpest copy first. Your own picks always win.
+- **Auto-pick best quality** (Settings) checks a sample page from each site and uses the highest quality copy. If you manually set a priority that will always override the auto sort.
 - **Settings › Sources** turns sites on or off, sets which one wins by default, and has a **Test** button. If a site stops working, turn it off or tap **Test all enabled sources**. Sites change often, so some may break from time to time. Please report it with Send feedback.
 
 ## Your library
@@ -40,24 +39,23 @@ A quick tour of what the app does, with the parts that are different from other 
 
 - Switch between **Swipe** (pages) and **Scroll** (vertical strip, great for manhwa and webtoons). In Swipe mode you can choose **left-to-right or right-to-left** for manga.
 - **Tap** the left or right edge to turn the page, or swipe. **Long-press** anywhere to show or hide the controls (layout, direction, page width, fit).
-- Pages and the next chapter **preload** while you read, so turning pages stays smooth. Set how far ahead in Settings.
+- Pages and the next chapter **preload** while you read, so turning pages stays smooth. Set how far ahead in Settings. Preloaded chapters automatically delete themselves once you've read 2 chapters ahead of them.
 - Your place is saved automatically. Use **Mark read up to here** on a chapter to catch up.
 - **Data saver** (Settings) uses smaller MangaDex images if your connection is slow.
 
 ## Downloads
 
-- Download a chapter, the next 10, or everything from a title's page, and read it offline. Downloaded chapters stay until you delete them in the Downloads tab.
+- Download a chapter, the next 10, or everything from a title's page, and read it offline. Manually downloaded chapters stay until you delete them in the Downloads tab.
 - The page cache is separate and can be cleared in Settings.
 
 ## Account, sync and backups
 
 - **Account and sync** (optional): sign in with Google, or make a username and password account, to keep your library the same on every device. Without an account, everything stays on this device.
 - **Backup and restore**: save your whole library to a file (Files, Google Drive, OneDrive...), or restore from one. A backup is also made automatically each day. **Do this before reinstalling the app.**
-- **Manual Library Import**: coming from another app? Search each title and type the chapter you're on.
+- **Manual Library Import**: coming from another app? Search each title and type the chapter you're on to add titles in quick succession.
 
 ## Things worth knowing
 
-- **iPad/iPhone installs expire after 7 days** unless refreshed. See the [install guide](INSTALL.md) (the "7-day refresh" part).
-- Some sites show a "Just a moment" check. If the app asks, complete it in the page that opens, then tap **Done**.
-- Some titles are mature. The Ecchi, Mature and R18 switches in Settings control what shows up in Search.
+- **iPad/iPhone installs expire after 7 days** unless refreshed. See the [install guide](INSTALL.md).
+- Some titles are mature. The Ecchi, Mature and R18 switches in Settings control what shows up in Search, along with tags for quick access.
 - Questions, bugs, ideas: **Settings › Send feedback**.
