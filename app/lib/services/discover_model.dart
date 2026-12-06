@@ -195,7 +195,7 @@ class DiscoverModel extends ChangeNotifier {
           tags = TagMerger.merge(catalogs, _sources);
           notifyListeners();
         }),
-      _fetchMalGenres(force).then((t) {
+      fetchMalGenres(force).then((t) {
         if (t != null && g == _tagGeneration) malGenres = t;
       }),
     ];
@@ -240,7 +240,7 @@ class DiscoverModel extends ChangeNotifier {
     }
   }
 
-  static Future<List<SourceTag>?> _fetchMalGenres(bool force) async {
+  static Future<List<SourceTag>?> fetchMalGenres([bool force = false]) async {
     if (!force) {
       final c = _cachedTags('mal');
       if (c != null) return c;
