@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models/models.dart';
+import '../services/chapter_service.dart';
 import '../services/discover_model.dart';
 import '../services/library_store.dart';
 import '../services/tags.dart';
