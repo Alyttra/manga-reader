@@ -13,6 +13,7 @@ import '../services/tags.dart';
 import '../sources/source.dart';
 import 'author_page.dart';
 import 'reader/reader_page.dart';
+import 'recommendations_page.dart';
 import 'widgets.dart';
 
 /// One manga: its sources, chapters (merged across sites), status, folders and downloads.
@@ -161,6 +162,7 @@ class _SeriesPageState extends State<SeriesPage> {
               slivers: [
                 SliverToBoxAdapter(child: _header(s, chapters)),
                 SliverToBoxAdapter(child: _sources(s)),
+                SliverToBoxAdapter(child: SimilarSeriesSection(series: s)),
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
