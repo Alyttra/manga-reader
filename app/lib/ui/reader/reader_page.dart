@@ -26,6 +26,10 @@ class _SensitivePhysics extends BouncingScrollPhysics {
   _SensitivePhysics applyTo(ScrollPhysics? ancestor) =>
       _SensitivePhysics(sensitivity: sensitivity, parent: buildParent(ancestor));
 
+  // Without this Flutter keeps the old physics when only the sensitivity changes.
+  @override
+  bool shouldUpdate(covariant _SensitivePhysics old) => sensitivity != old.sensitivity || super.shouldUpdate(old);
+
   @override
   double applyPhysicsToUserOffset(ScrollMetrics position, double offset) =>
       super.applyPhysicsToUserOffset(position, offset * sensitivity);
