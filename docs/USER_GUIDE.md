@@ -39,6 +39,7 @@ A quick tour of what the app does, with the parts that are different from other 
 
 - Switch between **Swipe** (pages) and **Scroll** (vertical strip, great for manhwa and webtoons). In Swipe mode you can choose **left-to-right or right-to-left** for manga.
 - **Scroll speed:** in Scroll mode the controls have a Speed slider (also in Settings) that sets how far the page moves per finger movement. **Progress bar:** the controls show a bar for the chapter you are in; drag or tap it to jump to any page, in both Swipe and Scroll modes.
+- **Drag sideways to scroll** (off by default, in Settings or the reader controls): in Scroll mode a left or right drag also scrolls, left = forward.
 - **Controls:** press and hold near the centre of the screen. A touch that only stops a moving scroll never opens them.
 - **Tap** the left or right edge to turn the page, or swipe. **Long-press** anywhere to show or hide the controls (layout, direction, page width, fit).
 - Pages and the next chapter **preload** while you read, so turning pages stays smooth. Set how far ahead in Settings. Preloaded chapters automatically delete themselves once you've read 2 chapters ahead of them.

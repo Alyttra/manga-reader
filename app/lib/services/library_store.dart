@@ -29,6 +29,9 @@ class AppSettings {
 
   /// Vertical-scroll sensitivity: a multiplier on drag distance and fling speed.
   double stripSensitivity = 1.0;
+
+  /// In vertical mode, dragging sideways also scrolls (left = forward).
+  bool stripSideDrag = false;
   int preloadPages = 6;
   bool preloadNextChapter = true;
   int downloadAhead = 2;
@@ -101,6 +104,7 @@ class AppSettings {
     'pageDirection': pageDirection.name,
     'stripWidth': stripWidth,
     'stripSensitivity': stripSensitivity,
+    'stripSideDrag': stripSideDrag,
     'preloadPages': preloadPages,
     'preloadNextChapter': preloadNextChapter,
     'downloadAhead': downloadAhead,
@@ -138,6 +142,7 @@ class AppSettings {
     }
     s.stripWidth = (v<num>('stripWidth'))?.toDouble() ?? s.stripWidth;
     s.stripSensitivity = ((v<num>('stripSensitivity'))?.toDouble() ?? s.stripSensitivity).clamp(1.0, 4.0);
+    s.stripSideDrag = v<bool>('stripSideDrag') ?? s.stripSideDrag;
     s.preloadPages = (v<num>('preloadPages'))?.toInt() ?? s.preloadPages;
     s.preloadNextChapter = v<bool>('preloadNextChapter') ?? s.preloadNextChapter;
     s.downloadAhead = (v<num>('downloadAhead'))?.toInt() ?? s.downloadAhead;

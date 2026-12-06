@@ -642,6 +642,25 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Widget _stripView() {
+    final view = _stripScroll();
+    if (!store.settings.stripSideDrag) return view;
+    // Sideways drags scroll too: left moves forward, scaled by the speed setting.
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragUpdate: (d) {
+        if (!_scroll.hasClients) return;
+        final pos = _scroll.position;
+        final target = pos.pixels - d.delta.dx * store.settings.stripSensitivity;
+        pos.jumpTo(target.clamp(pos.minScrollExtent, pos.maxScrollExtent));
+      },
+      onHorizontalDragEnd: (d) {
+        if (_scroll.hasClients) _scroll.position.goBallistic(-d.velocity.pixelsPerSecond.dx);
+      },
+      child: view,
+    );
+  }
+
+  Widget _stripScroll() {
     return CustomScrollView(
       controller: _scroll,
       center: _centerKey,
@@ -843,6 +862,18 @@ class _ReaderPageState extends State<ReaderPage> {
                     ),
                     Text('${store.settings.stripSensitivity.toStringAsFixed(1)}x', style: const TextStyle(fontSize: 12)),
                   ],
+                ),
+              if (_strip)
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Drag sideways to scroll', style: TextStyle(fontSize: 13)),
+                  value: store.settings.stripSideDrag,
+                  onChanged: (v) {
+                    store.settings.stripSideDrag = v;
+                    store.settingsChanged();
+                    setState(() {});
+                  },
                 ),
               const SizedBox(height: 6),
               // Previous and Next sit on the side that matches the swipe direction.

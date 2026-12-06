@@ -126,6 +126,12 @@ class _SettingsPageState extends State<SettingsPage> {
                   onChanged: (v) => _set((s) => s.stripSensitivity = (v * 10).round() / 10),
                 ),
               ),
+              SwitchListTile(
+                title: const Text('Drag sideways to scroll'),
+                subtitle: const Text('In vertical mode, dragging left or right also scrolls (left = forward)'),
+                value: st.stripSideDrag,
+                onChanged: (v) => _set((s) => s.stripSideDrag = v),
+              ),
               ListTile(
                 title: Text('Preload ${st.preloadPages} pages ahead'),
                 trailing: _stepper(st.preloadPages, 2, 30, (v) => _set((s) => s.preloadPages = v)),
