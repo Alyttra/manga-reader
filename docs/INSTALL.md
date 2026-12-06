@@ -64,3 +64,9 @@ You can unplug now. The computer isn't needed again.
 # Send feedback
 
 Found a bug or have an idea? In Mio Manga, open **Settings › Send feedback**, choose Bug or Idea, and type what happened. Your app version and device are added automatically.
+
+---
+
+# After you install
+
+See the [user guide](USER_GUIDE.md) for a quick tour of what Mio Manga can do.
