@@ -70,6 +70,7 @@ class DiscoverModel extends ChangeNotifier {
     _loadFilters();
     _loadPresets();
     FactsStore.instance.addListener(_factsChanged);
+    MalRatings.instance.addListener(_scoresChanged);
   }
   static final instance = DiscoverModel._();
 
@@ -87,14 +88,14 @@ class DiscoverModel extends ChangeNotifier {
   Set<ContentRating> ratings = {ContentRating.safe, ContentRating.suggestive};
   Set<OriginalLanguage> languages = OriginalLanguage.values.toSet();
 
+  /// The title being searched for. Empty means plain browsing. Never saved.
+  String query = '';
+
   // Results
-  List<RatedManga> rated = [];
   Map<SourceID, String> failures = {};
   Map<SourceID, String> skipped = {};
-  List<String> ignoredForRating = [];
   bool loading = false;
   bool hasMore = false;
-  String? ratingError;
   bool loadedOnce = false;
   Set<SourceID> waitingOn = {};
 
@@ -103,7 +104,6 @@ class DiscoverModel extends ChangeNotifier {
   Map<SourceID, int> _pages = {};
   Map<SourceID, Set<String>> _seen = {};
   Set<SourceID> _exhausted = {};
-  int _malPage = 0;
   Set<ContentRating> _allowed = {ContentRating.safe, ContentRating.suggestive};
   int _generation = 0;
   int _tagGeneration = 0;
@@ -126,6 +126,20 @@ class DiscoverModel extends ChangeNotifier {
 
   void _factsChanged() {
     if (_found.isNotEmpty) notifyListeners();
+  }
+
+  bool get searching => query.trim().isNotEmpty;
+
+  void _scoresChanged() {
+    if (sort == BrowseSort.rating && _found.isNotEmpty) notifyListeners();
+  }
+
+  /// Asks MyAnimeList for the score of every result, so the rating sort can order them.
+  void _wantScores() {
+    if (sort != BrowseSort.rating) return;
+    for (final r in _found) {
+      MalRatings.instance.want(r.title, altTitles: r.allTitles.skip(1).toList(), malId: r.malId);
+    }
   }
 
   void toggleRating(ContentRating r) {
@@ -266,6 +280,23 @@ class DiscoverModel extends ChangeNotifier {
       final a = _assess(r);
       if (a.$1 == _Verdict.show) out.add(Shown(r, a.$2, a.$3));
     }
+    if (sort == BrowseSort.rating) {
+      // Highest MyAnimeList score first; titles without a score yet go last, in the order found.
+      double score(Shown s) {
+        for (final t in s.result.allTitles) {
+          final v = MalRatings.instance.score(t);
+          if (v != null) return v;
+        }
+        return -1;
+      }
+
+      final scores = {for (final s in out) s: score(s)};
+      final order = {for (var i = 0; i < out.length; i++) out[i]: i};
+      out.sort((a, b) {
+        final c = scores[b]!.compareTo(scores[a]!);
+        return c != 0 ? c : order[a]!.compareTo(order[b]!);
+      });
+    }
     return out;
   }
 
@@ -376,19 +407,21 @@ class DiscoverModel extends ChangeNotifier {
     _mdReadable.clear();
     waitingOn = {};
     FactsStore.instance.clearQueue();
-    rated = [];
     failures = {};
     skipped = {};
     _plans = {};
     _pages = {};
     _seen = {};
     _exhausted = {};
-    _malPage = 0;
-    ratingError = null;
-    ignoredForRating = [];
+    hasMore = false;
     loading = false;
     loadedOnce = true;
     notifyListeners();
+
+    if (searching) {
+      await _runSearch(gen, sources);
+      return;
+    }
 
     if (_needTags && _tagTask != null) {
       loading = true;
@@ -398,45 +431,71 @@ class DiscoverModel extends ChangeNotifier {
       loading = false;
     }
 
-    if (sort == BrowseSort.rating) {
-      final malKeys = {for (final g in malGenres) g.key};
-      ignoredForRating = [for (final k in include.union(exclude)) if (!malKeys.contains(k)) nameOf(k)]..sort();
-      hasMore = true;
-    } else {
-      for (final id in sources) {
-        final src = SourceRegistry.source(id);
-        if (src is! TagBrowsable) continue;
-        final catalog = catalogs[id] ?? (_needTags ? null : <SourceTag>[]);
-        if (catalog == null) {
-          skipped[id] = "Its tag list didn't load.";
-          continue;
-        }
-        final caps = (src as TagBrowsable).tagCapabilities;
-        final byKey = <String, SourceTag>{};
-        for (final t in catalog) {
-          byKey.putIfAbsent(t.key, () => t);
-        }
-        String? skip;
-        var inc = <SourceTag>[];
-        for (final k in (include.toList()..sort())) {
-          final t = byKey[k];
-          if (t == null) {
-            skip = 'No ${nameOf(k)} tag on this site.';
-            break;
-          }
-          inc.add(t);
-        }
-        if (skip != null) {
-          skipped[id] = skip;
-          continue;
-        }
-        if (caps.include == IncludeMode.single && inc.length > 1) inc = [inc.first];
-        final exc = caps.exclude ? [for (final k in (exclude.toList()..sort())) ?byKey[k]] : <SourceTag>[];
-        _plans[id] = (inc, exc);
+    for (final id in sources) {
+      final src = SourceRegistry.source(id);
+      if (src is! TagBrowsable) continue;
+      final catalog = catalogs[id] ?? (_needTags ? null : <SourceTag>[]);
+      if (catalog == null) {
+        skipped[id] = "Its tag list didn't load.";
+        continue;
       }
-      hasMore = _plans.isNotEmpty;
+      final caps = (src as TagBrowsable).tagCapabilities;
+      final byKey = <String, SourceTag>{};
+      for (final t in catalog) {
+        byKey.putIfAbsent(t.key, () => t);
+      }
+      String? skip;
+      var inc = <SourceTag>[];
+      for (final k in (include.toList()..sort())) {
+        final t = byKey[k];
+        if (t == null) {
+          skip = 'No ${nameOf(k)} tag on this site.';
+          break;
+        }
+        inc.add(t);
+      }
+      if (skip != null) {
+        skipped[id] = skip;
+        continue;
+      }
+      if (caps.include == IncludeMode.single && inc.length > 1) inc = [inc.first];
+      final exc = caps.exclude ? [for (final k in (exclude.toList()..sort())) ?byKey[k]] : <SourceTag>[];
+      _plans[id] = (inc, exc);
     }
+    hasMore = _plans.isNotEmpty;
     await loadMore();
+    // The rating sort orders what has been loaded, so load a few pages up front.
+    for (var i = 0; i < 2 && sort == BrowseSort.rating && hasMore && gen == _generation; i++) {
+      await loadMore();
+    }
+  }
+
+  /// Name search on every enabled site; the tag, level and language filters then apply to what comes back.
+  Future<void> _runSearch(int gen, List<SourceID> sources) async {
+    final q = query.trim();
+    loading = true;
+    waitingOn = {...sources};
+    notifyListeners();
+    await Future.wait(
+      sources.map((id) async {
+        final r = await ChapterService.searchOne(id, q);
+        if (gen != _generation) return;
+        waitingOn.remove(id);
+        if (r.$1) {
+          for (final m in r.$2) {
+            ChapterService.add(m, _found);
+          }
+          if (id == 'mangadex' && hasChaptersOnly) _checkReadable([for (final m in r.$2) m.ref], gen);
+          _lookUpUnknowns();
+        } else {
+          failures[id] = r.$3 ?? 'Failed';
+        }
+        notifyListeners();
+      }),
+    );
+    if (gen != _generation) return;
+    loading = false;
+    notifyListeners();
   }
 
   Future<void> loadMore() async {
@@ -444,11 +503,7 @@ class DiscoverModel extends ChangeNotifier {
     loading = true;
     notifyListeners();
     final gen = _generation;
-    if (sort == BrowseSort.rating) {
-      await _loadRated(gen);
-    } else {
-      await _loadSources(gen);
-    }
+    await _loadSources(gen);
     if (gen == _generation) {
       loading = false;
       notifyListeners();
@@ -478,7 +533,7 @@ class DiscoverModel extends ChangeNotifier {
               () => (src as TagBrowsable).browse(
                 include: plan.$1,
                 exclude: plan.$2,
-                sort: sort,
+                sort: sort == BrowseSort.rating ? BrowseSort.popular : sort,
                 page: page,
                 ratings: ratingNames,
                 languages: languageCodes,
@@ -536,39 +591,10 @@ class DiscoverModel extends ChangeNotifier {
   /// Looks up every title that has no MangaDex copy, for its rating, tags and language.
   void _lookUpUnknowns() {
     for (final r in _found) {
-      if (!r.links.any((l) => l.source == 'mangadex')) FactsStore.instance.want(r.allTitles);
+      // Name-search hits carry no tag lists, so every title is looked up; browse hits only those without MangaDex.
+      if (searching || !r.links.any((l) => l.source == 'mangadex')) FactsStore.instance.want(r.allTitles);
     }
-  }
-
-  Future<void> _loadRated(int gen) async {
-    final byKey = {for (final g in malGenres) g.key: g.value};
-    try {
-      final (items, next) = await withTimeout(
-        15,
-        () => MyAnimeList.topRated(
-          include: [for (final k in include) ?byKey[k]],
-          exclude: [for (final k in exclude) ?byKey[k]],
-          page: _malPage + 1,
-          sfw: !effectiveRatings.contains(ContentRating.erotica) && !effectiveRatings.contains(ContentRating.pornographic),
-        ),
-      );
-      if (gen != _generation) return;
-      _malPage++;
-      final known = {for (final m in rated) m.malId};
-      rated = [
-        ...rated,
-        for (final m in items)
-          if (!known.contains(m.malId) &&
-              (OriginalLanguage.fromMalType(m.type) == null || languages.contains(OriginalLanguage.fromMalType(m.type))))
-            m,
-      ];
-      MalRatings.instance.remember(items);
-      hasMore = next;
-    } catch (e) {
-      if (gen != _generation) return;
-      ratingError = describe(e);
-      hasMore = false;
-    }
+    _wantScores();
   }
 
   /// Finds a MyAnimeList title on the enabled sites; returns its merged links, if any site has it.

@@ -181,7 +181,7 @@ class TagMerger {
     return _keyCache[name] = _synonyms[k] ?? k;
   }
 
-  static const _groupOrder = ['genre', 'theme', 'format', 'other', 'content'];
+  static const _groupOrder = ['format', 'genre', 'theme', 'other', 'content'];
 
   /// Sexual content, fetish and content-warning tags, gathered in their own group.
   static final Set<String> contentKeys = {

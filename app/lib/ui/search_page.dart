@@ -1,322 +1,156 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../models/models.dart';
 import '../services/chapter_service.dart';
 import '../services/discover_model.dart';
 import '../services/library_store.dart';
-import '../services/mal.dart';
 import '../services/tags.dart';
 import '../sources/source.dart';
 import 'recommendations_page.dart';
 import 'series_page.dart';
 import 'widgets.dart';
 
-/// Search by title across every enabled site, or Discover by tags.
+/// One screen for finding manga: a name search, tag and level filters, and a sort, all at once.
 class SearchPage extends StatefulWidget {
   const SearchPage({super.key});
   @override
   State<SearchPage> createState() => _SearchPageState();
-}
-
-class _SearchPageState extends State<SearchPage> {
-  bool _discover = false;
-  final _query = TextEditingController();
-  final List<SearchResult> _results = [];
-  final Map<SourceID, String> _failures = {};
-  bool _searching = false;
-  int _searched = 0, _answered = 0, _total = 0, _generation = 0;
-
-  void _open(SearchResult r) {
-    final s = LibraryStore.instance.resolve(r.links);
-    Navigator.push(context, MaterialPageRoute(builder: (_) => SeriesPage(seriesId: s.id)));
-  }
-
-  /// Starts every site's search at once and shows each site's hits as they arrive.
-  Timer? _typing;
-
-  /// Search as the user types, after a short pause.
-  void _typed() {
-    _typing?.cancel();
-    _typing = Timer(const Duration(milliseconds: 400), () {
-      if (mounted) _run();
-    });
-  }
-
-  void _run() {
-    final q = _query.text.trim();
-    if (q.isEmpty) return;
-    final gen = ++_generation;
-    final sources = LibraryStore.instance.settings.enabledOrder;
-    setState(() {
-      _results.clear();
-      _failures.clear();
-      _answered = 0;
-      _total = sources.length;
-      _searching = sources.isNotEmpty;
-      if (sources.isEmpty) _searched++;
-    });
-    for (final id in sources) {
-      ChapterService.searchOne(id, q).then((r) {
-        if (gen != _generation || !mounted) return;
-        setState(() {
-          if (r.$1) {
-            for (final m in r.$2) {
-              ChapterService.add(m, _results);
-            }
-          } else {
-            _failures[id] = r.$3 ?? 'Failed';
-          }
-          _answered++;
-          if (_answered >= _total) {
-            _searching = false;
-            _searched++;
-          }
-        });
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: SegmentedButton<bool>(
-          segments: const [
-            ButtonSegment(value: false, label: Text('By title')),
-            ButtonSegment(value: true, label: Text('Discover')),
-          ],
-          selected: {_discover},
-          onSelectionChanged: (v) => setState(() => _discover = v.first),
-        ),
-        actions: _discover ? discoverActions(context) : null,
-      ),
-      body: _discover ? const DiscoverView() : _titleSearch(),
-    );
-  }
-
-  Widget _titleSearch() {
-    return CustomScrollView(
-      slivers: [
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: SearchBar(
-              controller: _query,
-              hintText: 'Title',
-              leading: const Icon(Icons.search),
-              onChanged: (_) => _typed(),
-              onSubmitted: (_) => _run(),
-              textInputAction: TextInputAction.search,
-            ),
-          ),
-        ),
-        if (_searching)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('$_answered of $_total sites answered', style: const TextStyle(fontSize: 12)),
-                  const SizedBox(height: 4),
-                  LinearProgressIndicator(value: _total == 0 ? null : _answered / _total),
-                ],
-              ),
-            ),
-          ),
-        if (_results.isEmpty && !_searching)
-          SliverToBoxAdapter(
-            child: EmptyState(
-              icon: Icons.search,
-              title: _searched == 0 ? 'Search every source at once' : 'Nothing found',
-              message: _searched == 0
-                  ? 'Each manga shows up once, with badges for the sites that have it.'
-                  : 'Try a different spelling or another title.',
-            ),
-          ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: FailureList(title: "${_failures.length} source${_failures.length == 1 ? '' : 's'} didn't answer", items: _failures),
-          ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.all(16),
-          sliver: SliverGrid.builder(
-            gridDelegate: kGridDelegate,
-            itemCount: _results.length,
-            itemBuilder: (context, i) {
-              final r = _results[i];
-              return SeriesCard(
-                key: ValueKey(r.id),
-                title: r.title,
-                coverUrl: r.cover?.coverUrl,
-                coverSource: r.cover?.source,
-                sources: [for (final l in r.links) l.source],
-                altTitles: r.allTitles,
-                level: ContentRating.of(r.links),
-                malId: r.malId,
-                onTap: () => _open(r),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-List<Widget> discoverActions(BuildContext context) {
-  final model = DiscoverModel.instance;
-  return [
-    ListenableBuilder(
-      listenable: model,
-      builder: (context, _) => PopupMenuButton<BrowseSort>(
-        tooltip: 'Sort',
-        icon: const Icon(Icons.sort),
-        initialValue: model.sort,
-        onSelected: (s) {
-          model.setSort(s);
-          DiscoverView.reload();
-        },
-        itemBuilder: (_) => [for (final s in BrowseSort.values) PopupMenuItem(value: s, child: Text(s.label))],
-      ),
-    ),
-    IconButton(tooltip: 'Tags', icon: const Icon(Icons.sell_outlined), onPressed: () => openTagSheet(context)),
-  ];
-}
-
-Future<void> openTagSheet(BuildContext context) async {
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    useSafeArea: true,
-    builder: (_) => const TagSheet(),
-  );
-  DiscoverView.reload();
-}
-
-/// Browse by tag across every enabled site, or by MyAnimeList rating.
-class DiscoverView extends StatefulWidget {
-  const DiscoverView({super.key});
 
   static void reload() {
     final st = LibraryStore.instance.settings;
     DiscoverModel.instance.reload(st.enabledOrder, st.allowedRatings);
   }
-
-  @override
-  State<DiscoverView> createState() => _DiscoverViewState();
 }
 
-class _DiscoverViewState extends State<DiscoverView> {
+class _SearchPageState extends State<SearchPage> {
   final model = DiscoverModel.instance;
-  RatedManga? _opening;
+  late final _query = TextEditingController(text: model.query);
 
   @override
   void initState() {
     super.initState();
     final enabled = LibraryStore.instance.settings.enabledOrder;
     if (model.tags.isEmpty && !model.loadingTags) model.startTags(enabled);
-    if (!model.loadedOnce) DiscoverView.reload();
+    if (!model.loadedOnce) SearchPage.reload();
   }
 
-  Future<void> _openRated(RatedManga m) async {
-    setState(() => _opening = m);
-    final links = await model.findOnSources(m);
-    if (!mounted) return;
-    setState(() => _opening = null);
-    if (links == null || links.isEmpty) {
-      showDoubts(context, [
-        'None of your enabled sites has a title matching ${m.title}. Try another source in Settings › Sources, or search for it by another name.',
-      ]);
-      return;
-    }
-    final s = LibraryStore.instance.resolve(links);
-    if (s.coverUrl == null && m.coverUrl != null) s.coverUrl = m.coverUrl;
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _query.dispose();
+    super.dispose();
+  }
+
+  Timer? _debounce;
+
+  /// Searches shortly after the last keystroke, so results appear as you type.
+  void _typed(String _) {
+    setState(() {});
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 450), () {
+      final q = _query.text.trim();
+      if (mounted && q != model.query && (q.isEmpty || q.length >= 2)) _submit();
+    });
+  }
+
+  void _submit() {
+    _debounce?.cancel();
+    model.query = _query.text.trim();
+    SearchPage.reload();
+  }
+
+  void _open(SearchResult r) {
+    final s = LibraryStore.instance.resolve(r.links);
     Navigator.push(context, MaterialPageRoute(builder: (_) => SeriesPage(seriesId: s.id)));
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Stack(
-      children: [
-        ListenableBuilder(
-          listenable: model,
-          builder: (context, _) {
-            final visible = model.sort == BrowseSort.rating ? const <Shown>[] : model.visible;
-            final count = model.sort == BrowseSort.rating ? model.rated.length : visible.length;
-            return RefreshIndicator(
-              onRefresh: () async => DiscoverView.reload(),
-              child: NotificationListener<ScrollNotification>(
-                onNotification: (n) {
-                  if (n.metrics.pixels > n.metrics.maxScrollExtent - 800) model.loadMore();
-                  return false;
+    return Scaffold(
+      appBar: AppBar(
+        title: SearchBar(
+          controller: _query,
+          hintText: 'Search by title, within your filters',
+          leading: const Icon(Icons.search),
+          trailing: [
+            if (_query.text.isNotEmpty)
+              IconButton(
+                icon: const Icon(Icons.close),
+                onPressed: () {
+                  _query.clear();
+                  _submit();
                 },
-                child: CustomScrollView(
-                  slivers: [
-                    SliverToBoxAdapter(child: _filters(cs)),
-                    SliverPadding(
-                      padding: const EdgeInsets.all(16),
-                      sliver: SliverGrid.builder(
-                        gridDelegate: kGridDelegate,
-                        itemCount: count,
-                        itemBuilder: (context, i) {
-                          if (model.sort == BrowseSort.rating) {
-                            final m = model.rated[i];
-                            return SeriesCard(
-                              key: ValueKey('mal${m.malId}'),
-                              title: m.englishTitle ?? m.title,
-                              coverUrl: m.coverUrl,
-                              altTitles: m.allTitles,
-                              malId: m.malId,
-                              level: m.contentRating,
-                              onTap: _opening == null ? () => _openRated(m) : null,
-                            );
-                          }
-                          final sh = visible[i];
-                          final r = sh.result;
-                          return SeriesCard(
-                            key: ValueKey(r.id),
-                            title: r.title,
-                            coverUrl: r.cover?.coverUrl,
-                            coverSource: r.cover?.source,
-                            sources: [for (final l in r.links) l.source],
-                            altTitles: r.allTitles,
-                            level: sh.level ?? ContentRating.of(r.links),
-                            malId: r.malId,
-                            doubts: sh.doubts,
-                            onTap: () {
-                              final s = LibraryStore.instance.resolve(r.links);
-                              Navigator.push(context, MaterialPageRoute(builder: (_) => SeriesPage(seriesId: s.id)));
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                    SliverToBoxAdapter(child: _footer(count)),
-                  ],
-                ),
               ),
-            );
-          },
+          ],
+          onChanged: _typed,
+          onSubmitted: (_) => _submit(),
+          textInputAction: TextInputAction.search,
         ),
-        if (_opening != null)
-          Center(
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [const CircularProgressIndicator(), const SizedBox(height: 12), Text('Finding ${_opening!.title} on your sites…')],
-                ),
-              ),
+        actions: [
+          ListenableBuilder(
+            listenable: model,
+            builder: (context, _) => PopupMenuButton<BrowseSort>(
+              tooltip: 'Sort',
+              icon: const Icon(Icons.sort),
+              initialValue: model.sort,
+              onSelected: (s) {
+                model.setSort(s);
+                SearchPage.reload();
+              },
+              itemBuilder: (_) => [for (final s in BrowseSort.values) PopupMenuItem(value: s, child: Text(s.label))],
             ),
           ),
-      ],
+          IconButton(tooltip: 'Filters and tags', icon: const Icon(Icons.sell_outlined), onPressed: () => openTagSheet(context)),
+        ],
+      ),
+      body: ListenableBuilder(
+        listenable: model,
+        builder: (context, _) {
+          final visible = model.visible;
+          final count = visible.length;
+          return RefreshIndicator(
+            onRefresh: () async => SearchPage.reload(),
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (n) {
+                if (n.metrics.pixels > n.metrics.maxScrollExtent - 800) model.loadMore();
+                return false;
+              },
+              child: CustomScrollView(
+                slivers: [
+                  SliverToBoxAdapter(child: _filters(cs)),
+                  SliverPadding(
+                    padding: const EdgeInsets.all(16),
+                    sliver: SliverGrid.builder(
+                      gridDelegate: kGridDelegate,
+                      itemCount: count,
+                      itemBuilder: (context, i) {
+                        final sh = visible[i];
+                        final r = sh.result;
+                        return SeriesCard(
+                          key: ValueKey(r.id),
+                          title: r.title,
+                          coverUrl: r.cover?.coverUrl,
+                          coverSource: r.cover?.source,
+                          sources: [for (final l in r.links) l.source],
+                          altTitles: r.allTitles,
+                          level: sh.level ?? ContentRating.of(r.links),
+                          malId: r.malId,
+                          doubts: sh.doubts,
+                          onTap: () => _open(r),
+                        );
+                      },
+                    ),
+                  ),
+                  SliverToBoxAdapter(child: _footer(count)),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -339,47 +173,25 @@ class _DiscoverViewState extends State<DiscoverView> {
             ),
           ),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          Row(
             children: [
-              Text('Original', style: TextStyle(fontWeight: FontWeight.w600, color: cs.outline)),
-              for (final l in OriginalLanguage.values)
-                Tooltip(
-                  message: l.detail,
-                  child: ToggleChip(
-                    label: l.label,
-                    on: model.languages.contains(l),
-                    onTap: () {
-                      model.toggleLanguage(l);
-                      DiscoverView.reload();
-                    },
-                  ),
-                ),
+              Switch(
+                value: store.settings.hasChaptersOnly,
+                onChanged: (v) {
+                  store.settings.hasChaptersOnly = v;
+                  store.settingsChanged();
+                  SearchPage.reload();
+                },
+              ),
+              const SizedBox(width: 6),
+              Expanded(child: Text('Has ${_langName(store.settings.language)} chapters')),
             ],
           ),
-          const SizedBox(height: 8),
-          if (model.sort != BrowseSort.rating)
-            Row(
-              children: [
-                Switch(
-                  value: store.settings.hasChaptersOnly,
-                  onChanged: (v) {
-                    store.settings.hasChaptersOnly = v;
-                    store.settingsChanged();
-                    DiscoverView.reload();
-                  },
-                ),
-                const SizedBox(width: 6),
-                Expanded(child: Text('Has ${_langName(store.settings.language)} chapters')),
-              ],
-            ),
           if (model.include.isEmpty && model.exclude.isEmpty)
             TextButton.icon(
               style: TextButton.styleFrom(padding: EdgeInsets.zero),
               icon: const Icon(Icons.sell_outlined),
-              label: const Text('Pick tags to include or leave out'),
+              label: const Text('Pick tags, languages and levels'),
               onPressed: () => openTagSheet(context),
             )
           else
@@ -391,33 +203,29 @@ class _DiscoverViewState extends State<DiscoverView> {
                 for (final k in sortedInc)
                   TriChip(name: model.nameOf(k), state: 1, onTap: () {
                     model.cycle(k);
-                    DiscoverView.reload();
+                    SearchPage.reload();
                   }),
                 for (final k in sortedExc)
                   TriChip(name: model.nameOf(k), state: 2, onTap: () {
                     model.cycle(k);
-                    DiscoverView.reload();
+                    SearchPage.reload();
                   }),
                 TextButton(
                   onPressed: () {
                     model.clearTags();
-                    DiscoverView.reload();
+                    SearchPage.reload();
                   },
                   child: const Text('Clear'),
                 ),
               ],
             ),
-          if (model.sort == BrowseSort.rating && model.ignoredForRating.isNotEmpty)
-            Text('MyAnimeList has no ${model.ignoredForRating.join(', ')} tag, so ratings ignore it.', style: note),
-          if (model.sort == BrowseSort.rating && model.ratingError != null)
-            Text("MyAnimeList didn't answer: ${model.ratingError}", style: const TextStyle(fontSize: 12, color: Colors.orange)),
-          if (model.sort != BrowseSort.rating) ...[
-            if (model.checkingCount > 0) Text('Checking ${model.checkingCount} titles against your filters…', style: note),
-            if (model.waitingOn.isNotEmpty)
-              Text('Waiting on: ${(model.waitingOn.map(SourceRegistry.name).toList()..sort()).join(', ')}', style: note),
-            FailureList(title: "${model.skipped.length} site(s) can't use these tags", items: model.skipped),
-            FailureList(title: "${model.failures.length} site(s) didn't answer", items: model.failures),
-          ],
+          if (model.sort == BrowseSort.rating)
+            Text('Sorted by MyAnimeList score. Titles are scored as they load, so the order can shift at first.', style: note),
+          if (model.checkingCount > 0) Text('Checking ${model.checkingCount} titles against your filters…', style: note),
+          if (model.waitingOn.isNotEmpty)
+            Text('Waiting on: ${(model.waitingOn.map(SourceRegistry.name).toList()..sort()).join(', ')}', style: note),
+          if (!model.searching) FailureList(title: "${model.skipped.length} site(s) can't use these tags", items: model.skipped),
+          FailureList(title: "${model.failures.length} site(s) didn't answer", items: model.failures),
         ],
       ),
     );
@@ -439,13 +247,30 @@ class _DiscoverViewState extends State<DiscoverView> {
   Widget _footer(int count) {
     if (model.loading) return const Padding(padding: EdgeInsets.all(30), child: Center(child: CircularProgressIndicator()));
     if (model.loadedOnce && count == 0) {
-      return const EmptyState(icon: Icons.sell_outlined, title: 'Nothing matches', message: 'Try fewer tags, or turn on more sites in Settings › Sources.');
+      return EmptyState(
+        icon: model.searching ? Icons.search : Icons.sell_outlined,
+        title: 'Nothing matches',
+        message: model.searching
+            ? 'No title with that name passes your filters. Try another spelling, fewer tags, or more sites in Settings › Sources.'
+            : 'Try fewer tags, or turn on more sites in Settings › Sources.',
+      );
     }
     if (model.hasMore) {
       return Padding(padding: const EdgeInsets.all(20), child: Center(child: TextButton(onPressed: model.loadMore, child: const Text('Load more'))));
     }
     return const SizedBox(height: 30);
   }
+}
+
+Future<void> openTagSheet(BuildContext context) async {
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    useSafeArea: true,
+    builder: (_) => const TagSheet(),
+  );
+  SearchPage.reload();
 }
 
 /// Tags sheet: presets, content levels, then every merged tag by group.
@@ -477,6 +302,7 @@ class _TagSheetState extends State<TagSheet> {
             groups.add((t.group, [t]));
           }
         }
+        final langAt = groups.indexWhere((g) => g.$1 != 'format') < 0 ? groups.length : groups.indexWhere((g) => g.$1 != 'format');
         return DraggableScrollableSheet(
           expand: false,
           initialChildSize: 0.92,
@@ -522,7 +348,20 @@ class _TagSheetState extends State<TagSheet> {
                   padding: const EdgeInsets.only(top: 12),
                   child: Text('More tags are still arriving from slower sites.', style: TextStyle(fontSize: 12, color: cs.outline)),
                 ),
-              for (final g in groups) ...[
+              for (var gi = 0; gi <= groups.length; gi++) ...[
+                if (gi == langAt && f.isEmpty) ..._languages(cs),
+                if (gi < groups.length) ..._group(groups[gi], sources),
+              ],
+              const SizedBox(height: 12),
+              FailureList(title: "${model.tagFailures.length} site(s) didn't send tags", items: model.tagFailures),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  List<Widget> _group((String, List<MergedTag>) g, List<SourceID> sources) => [
                 const SizedBox(height: 18),
                 Text(TagMerger.groupLabel(g.$1), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 8),
@@ -542,15 +381,25 @@ class _TagSheetState extends State<TagSheet> {
                       ),
                   ],
                 ),
-              ],
-              const SizedBox(height: 12),
-              FailureList(title: "${model.tagFailures.length} site(s) didn't send tags", items: model.tagFailures),
-            ],
+  ];
+
+  /// The language section goes right after Format (or first when there is no Format group).
+  List<Widget> _languages(ColorScheme cs) => [
+    const SizedBox(height: 18),
+    const Text('Original language', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+    const SizedBox(height: 8),
+    Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final l in OriginalLanguage.values)
+          Tooltip(
+            message: l.detail,
+            child: ToggleChip(label: l.label, on: model.languages.contains(l), onTap: () => model.toggleLanguage(l)),
           ),
-        );
-      },
-    );
-  }
+      ],
+    ),
+  ];
 
   Widget _presets(ColorScheme cs) {
     return Column(
