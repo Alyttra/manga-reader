@@ -115,6 +115,12 @@ class AppSettings {
     T? v<T>(String k) => j[k] is T ? j[k] as T : null;
     s.sourceOrder = (v<List>('sourceOrder'))?.whereType<String>().toList() ?? s.sourceOrder;
     s.disabledSources = (v<List>('disabledSources'))?.whereType<String>().toSet() ?? s.disabledSources;
+    // Sites that were removed from the app: forget them. An order nobody dragged moves to the new default.
+    final savedOrder = s.sourceOrder;
+    s.sourceOrder = SourceRegistry.isLegacyDefault(savedOrder)
+        ? SourceRegistry.defaultOrder
+        : savedOrder.where((id) => !SourceRegistry.retired.contains(id)).toList();
+    s.disabledSources.removeAll(SourceRegistry.retired);
     s.language = v<String>('language') ?? s.language;
     s.showSuggestive = v<bool>('showSuggestive') ?? s.showSuggestive;
     s.showErotica = v<bool>('showErotica') ?? s.showErotica;
@@ -196,6 +202,7 @@ class LibraryStore extends ChangeNotifier {
       for (final j in (snap['series'] as List? ?? []))
         if (j is Map) ?Series.fromJson(j),
     }.fold<Map<String, Series>>({}, (m, s) => m..putIfAbsent(s.id, () => s));
+    series.values.forEach(_dropRetiredSources);
     if (snap['settings'] is Map) settings = AppSettings.fromJson(snap['settings'] as Map);
     folders = [
       for (final f in (snap['folders'] as List? ?? []))
@@ -206,6 +213,18 @@ class LibraryStore extends ChangeNotifier {
         if (u is Map) ?ChapterUpdate.fromJson(u),
     ];
     lastUpdateCheck = dateFromJson(snap['lastUpdateCheck']);
+  }
+
+  /// Forgets picks that point at removed sites. A title whose only link is a removed site keeps it,
+  /// so it stays in the library (and can be relinked) instead of vanishing.
+  static void _dropRetiredSources(Series s) {
+    bool gone(SourceID id) => SourceRegistry.retired.contains(id);
+    final kept = s.links.where((l) => !gone(l.source)).toList();
+    if (kept.isNotEmpty) s.links = kept;
+    s.preferredSources = s.preferredSources?.where((id) => !gone(id)).toList();
+    if (s.preferredSources?.isEmpty ?? false) s.preferredSources = null;
+    s.chapterOverrides.removeWhere((_, id) => gone(id));
+  }
   }
 
   List<Series> get library => series.values.where((s) => s.inLibrary).toList();
