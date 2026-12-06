@@ -22,7 +22,7 @@ Mio Manga is a manga reader for iPad (SideStore sideload) and Android (Obtainium
 | Recommendations | `services/recommendations.dart`, `ui/recommendations_page.dart` | `Recommendations`, `Taste`, `Pick`, `SeedRow`, `SimilarSeries` |
 | Source quality ranking | `services/source_quality.dart` | `SourceQuality`, `CopyQuality` (samples a page: resolution, bytes per pixel, speed) |
 | Settings | `ui/settings_page.dart` (also `SourcesPage`, `SiteBrowserPage`), `AppSettings` in `library_store.dart` | `SettingsPage`, `SourcesPage` |
-| Shared UI | `ui/widgets.dart`, `ui/perf_badge.dart`, `core/frame_stats.dart` | `SeriesCard`, `CoverImage`, `SourceBadge`, `LevelBadge`, `MalScoreBadge`, `TriChip`, `kGridDelegate`, `PerfBadge`, `FrameStats` |
+| Shared UI | `ui/widgets.dart` | `SeriesCard`, `CoverImage`, `SourceBadge`, `LevelBadge`, `MalScoreBadge`, `TriChip`, `kGridDelegate` |
 | App shell | `main.dart` | `MioApp`, `RootPage` (tabs, service wiring) |
 | Models | `models/models.dart` | `SourceManga`, `SourceChapter`, `ChapterKey`, `PageRef`, enums `ReadingLayout`, `PageDirection`, `LibrarySort`, `UpdatesGroup` |
 | Build / release | `.github/workflows/flutter.yml`, `app/pubspec.yaml`, `app/android/`, `app/ios/` | see below |
@@ -37,7 +37,7 @@ All in the app documents/support directory (`path_provider`).
 - Backups: JSON files, `Mio Backup YYYY-MM-DD HHMM.json` for manual export, `daily-<day>.json` and `<reason>-<ms>.json` for automatic copies. `Backup` also accepts a bare library file.
 
 ## Conventions and gotchas
-- **No lag or quality trade-offs.** The user rejects anything that costs smoothness or image quality. Decode and download off the UI thread (`NetImage` hands files to the engine), batch writes, keep `PerfBadge` green (<1% dropped frames).
+- **No lag or quality trade-offs.** The user rejects anything that costs smoothness or image quality. Decode and download off the UI thread (`NetImage` hands files to the engine), batch writes.
 - **Each title shows once.** Never create one entry per source. Tags, ratings and content level are pooled across every source of a title. MangaDex content rating always wins; genres only guess when MangaDex has no entry.
 - **Never drop a chapter.** If the merger is unsure, keep both and record why in `doubts`.
 - **Scroll anchoring (reader).** Long-strip uses a two-sliver `CustomScrollView` with `center: _centerKey` (`_before` grows up, `_after` grows down). Pages remember their shape in `PageShapes` so they keep size when scrolled away. `_onPageResize` calls `position.correctBy` so nothing jumps when a page above the viewport changes height; heights snap (`_SnappedHeight`). Do not replace with `jumpTo` corrections or drop the cached shapes. Preload next chapter and pages ahead.

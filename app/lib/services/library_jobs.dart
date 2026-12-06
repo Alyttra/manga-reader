@@ -173,7 +173,9 @@ class GenreLookup {
 // ---------------------------------------------------------------------------
 
 class DownloadJob {
-  DownloadJob(this.seriesId, this.seriesTitle, this.chapter);
+  DownloadJob(this.seriesId, this.seriesTitle, this.chapter, {this.auto = false});
+  /// Queued by download-ahead, not by the user: removed again once the reader is past it.
+  bool auto;
   final String seriesId;
   final String seriesTitle;
   final MergedChapter chapter;
@@ -194,6 +196,8 @@ class DownloadManager extends ChangeNotifier {
   /// seriesId -> downloaded chapter keys
   final Map<String, Set<String>> downloaded = {};
   final Map<String, String> titles = {};
+  /// seriesId -> chapter keys downloaded automatically (marked by a `.auto` file).
+  final Map<String, Set<String>> autoKeys = {};
   bool _running = false;
   late Directory _root;
 
@@ -210,7 +214,11 @@ class DownloadManager extends ChangeNotifier {
         final keys = <String>{};
         await for (final ch in dir.list()) {
           final done = File('${ch.path}/.complete');
-          if (ch is Directory && await done.exists()) keys.add((await done.readAsString()).trim());
+          if (ch is Directory && await done.exists()) {
+            final k = (await done.readAsString()).trim();
+            keys.add(k);
+            if (await File('${ch.path}/.auto').exists()) (autoKeys[id] ??= {}).add(k);
+          }
         }
         downloaded[id] = keys;
       } catch (_) {}
@@ -240,9 +248,20 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
-  void enqueue(Series s, List<MergedChapter> chapters) {
+  /// [auto] marks download-ahead requests; anything the user asks for stays until they delete it.
+  void enqueue(Series s, List<MergedChapter> chapters, {bool auto = false}) {
     for (final c in chapters) {
-      if (!isDownloaded(s.id, c.key) && job(s.id, c.key) == null) queue.add(DownloadJob(s.id, s.title, c));
+      final existing = job(s.id, c.key);
+      if (!auto) {
+        // A manual request keeps a chapter that was only downloaded automatically.
+        existing?.auto = false;
+        if (autoKeys[s.id]?.remove(c.key) == true) {
+          try {
+            File('${_dir(s.id, c.key).path}/.auto').deleteSync();
+          } catch (_) {}
+        }
+      }
+      if (!isDownloaded(s.id, c.key) && existing == null) queue.add(DownloadJob(s.id, s.title, c, auto: auto));
     }
     titles[s.id] = s.title;
     notifyListeners();
@@ -273,7 +292,19 @@ class DownloadManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Removes automatic downloads the reader has moved 2 or more chapters beyond. [chapters] is
+  /// the series' chapter list in reading order and [current] the index being read.
+  Future<void> pruneAuto(String seriesId, List<MergedChapter> chapters, int current) async {
+    final autos = autoKeys[seriesId];
+    if (autos == null || autos.isEmpty) return;
+    for (final key in autos.toList()) {
+      final i = chapters.indexWhere((c) => c.key == key);
+      if (i >= 0 && i <= current - 2) await delete(seriesId, key);
+    }
+  }
+
   Future<void> delete(String seriesId, String key) async {
+    autoKeys[seriesId]?.remove(key);
     try {
       await _dir(seriesId, key).delete(recursive: true);
     } catch (_) {}
@@ -286,6 +317,7 @@ class DownloadManager extends ChangeNotifier {
       await Directory('${_root.path}/${_safe(seriesId)}').delete(recursive: true);
     } catch (_) {}
     downloaded.remove(seriesId);
+    autoKeys.remove(seriesId);
     titles.remove(seriesId);
     notifyListeners();
   }
@@ -341,6 +373,8 @@ class DownloadManager extends ChangeNotifier {
       j.done = i + 1;
       notifyListeners();
     }
+    if (j.auto) await File('${target.path}/.auto').writeAsString('1');
+    if (j.auto) (autoKeys[j.seriesId] ??= {}).add(j.chapter.key);
     await File('${target.path}/.complete').writeAsString(j.chapter.key);
     (downloaded[j.seriesId] ??= {}).add(j.chapter.key);
   }
