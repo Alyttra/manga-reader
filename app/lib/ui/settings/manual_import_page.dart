@@ -1,5 +1,4 @@
 import 'dart:async';
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -38,19 +37,19 @@ class _ManualImportPageState extends State<ManualImportPage> {
 
   @override
   void dispose() {
-    _debounce?.cancel();
+    _typing?.cancel();
     _query.dispose();
     _queryFocus.dispose();
     super.dispose();
   }
 
-  Timer? _debounce;
+  Timer? _typing;
 
-  /// Searches shortly after the last keystroke, so results appear as you type.
-  void _typed(String _) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 450), () {
-      if (mounted && _query.text.trim().length >= 2) _search();
+  /// Search as the user types, after a short pause.
+  void _typed() {
+    _typing?.cancel();
+    _typing = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) _search();
     });
   }
 
@@ -194,7 +193,7 @@ class _ManualImportPageState extends State<ManualImportPage> {
                       autoFocus: true,
                       hintText: 'Title',
                       leading: const Icon(Icons.search),
-                      onChanged: _typed,
+                      onChanged: (_) => _typed(),
                       onSubmitted: (_) => _search(),
                       textInputAction: TextInputAction.search,
                     ),
