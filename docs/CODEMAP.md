@@ -11,7 +11,7 @@ Mio Manga is a manga reader for iPad (SideStore sideload) and Android (Obtainium
 | Sources / scrapers | `sources/source.dart` (interface and `SourceRegistry`, one line per site), `sources/engines.dart` (shared engines), `mangadex.dart`, `mangafox.dart`, `weebcentral.dart` | `MangaSource`, `TagBrowsable`, `AuthorSearchable`, `MadaraSource`, `ThemesiaSource`, `NatoSource`, `Manga18fxSource`, `MangaDexSource` |
 | HTTP / scraping helpers | `core/http.dart`, `core/net.dart` | `Http`, `WebFetcher` (browser-based fetch), `Soup` (HTML parsing), error types |
 | Merging chapters / search | `services/chapter_merge.dart`, `services/chapter_service.dart` | `ChapterMerger` (every chapter a site lists must survive; doubts are recorded), `ChapterService`, `ChapterCache`, `SourceStats` |
-| Discover / tags / filters | `services/tags.dart`, `services/discover_model.dart`, `ui/search_page.dart` | `MergedTag`, `ContentRating`, `OriginalLanguage`, `BrowseSort`, `DiscoverModel` (tri-state tags, presets, "?" uncertain verdicts), `TagSheet` |
+| Search + Discover (one screen: name search, tag filters, sort) | `services/tags.dart`, `services/discover_model.dart`, `ui/search_page.dart` | `MergedTag`, `ContentRating`, `OriginalLanguage`, `BrowseSort`, `DiscoverModel` (tri-state tags, presets, "?" uncertain verdicts), `TagSheet` |
 | MyAnimeList data | `services/mal.dart` (via Tenrai, Jikan v4 JSON) | `MyAnimeList`, `JikanPacer`, `MalRatings`, `FactsStore` |
 | Reader | `ui/reader/reader_page.dart`, `ui/reader/page_image.dart`, `core/net_image.dart`, `core/image_store.dart` | `ReaderPage`, `PageShapes`, `PageImage`, `NetImage`, `ImageStore` |
 | Series page | `ui/series_page.dart` | `SeriesPage`, `LinkSourceSheet` (swap or link a source) |
