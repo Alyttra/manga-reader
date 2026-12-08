@@ -22,10 +22,10 @@ void main() {
   test('taste: reading/read add weight, dropped takes it away, format tags ignored', () {
     final t = Taste.of([
       _s('A', ReadStatus.reading, ['Action', 'Fantasy', 'Long Strip'])..lastRead = old,
-      _s('B', ReadStatus.read, ['Action', 'Romance'])..lastRead = old,
+      _s('B', ReadStatus.completed, ['Action', 'Romance'])..lastRead = old,
       _s('C', ReadStatus.dropped, ['Romance', 'Horror'])..lastRead = old,
       _s('D', null, ['Comedy']),
-      _s('E', ReadStatus.read, ['Sports'], inLibrary: false),
+      _s('E', ReadStatus.completed, ['Sports'], inLibrary: false),
     ], now: DateTime(2026));
     expect(t.liked.first, TagMerger.key('Action'));
     expect(t.weights.containsKey(TagMerger.key('Long Strip')), isFalse);
@@ -38,15 +38,15 @@ void main() {
   test('taste: recently read titles count more', () {
     final now = DateTime(2026, 12, 1);
     final t = Taste.of([
-      _s('A', ReadStatus.read, ['Action'])..lastRead = now.subtract(const Duration(days: 3)),
-      _s('B', ReadStatus.read, ['Drama'])..lastRead = old,
+      _s('A', ReadStatus.completed, ['Action'])..lastRead = now.subtract(const Duration(days: 3)),
+      _s('B', ReadStatus.completed, ['Drama'])..lastRead = old,
     ], now: now);
     expect(t.weights[TagMerger.key('Action')]!, greaterThan(t.weights[TagMerger.key('Drama')]!));
   });
 
   test('ranking prefers liked tags and explains why', () {
     final t = Taste.of([
-      _s('A', ReadStatus.read, ['Action', 'Fantasy'])..lastRead = old,
+      _s('A', ReadStatus.completed, ['Action', 'Fantasy'])..lastRead = old,
       _s('C', ReadStatus.dropped, ['Horror'])..lastRead = old,
     ], now: DateTime(2026));
     final good = t.rank(_m(1, 'Good', ['Action', 'Fantasy'], score: 8));
@@ -58,8 +58,8 @@ void main() {
 
   test('library filter matches by MAL id or title', () {
     final f = LibraryFilter([
-      _s('Solo Leveling', ReadStatus.read, [], malId: 121496),
-      _s('Not Saved', ReadStatus.read, [], inLibrary: false),
+      _s('Solo Leveling', ReadStatus.completed, [], malId: 121496),
+      _s('Not Saved', ReadStatus.completed, [], inLibrary: false),
     ]);
     expect(f.has(_m(121496, 'Something else', [])), isTrue);
     expect(f.has(_m(5, 'solo-leveling!', [])), isTrue);
