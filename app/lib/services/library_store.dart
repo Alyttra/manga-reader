@@ -342,7 +342,7 @@ class LibraryStore extends ChangeNotifier {
     }
     mutate(id, (s) {
       s.readStatus = status;
-      if (status != null && !s.inLibrary) {
+      if (!s.inLibrary) {
         s.inLibrary = true;
         s.dateAdded = DateTime.now();
         SyncMarks.set(SyncMarks.key(['lib', id]), true);
