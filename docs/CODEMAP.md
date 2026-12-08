@@ -14,7 +14,7 @@ Mio Manga is a manga reader for iPad (SideStore sideload) and Android (Obtainium
 | Search + Discover (one screen: name search, tag filters, sort) | `services/tags.dart`, `services/discover_model.dart`, `ui/search_page.dart` | `MergedTag`, `ContentRating`, `OriginalLanguage`, `BrowseSort`, `DiscoverModel` (tri-state tags, presets, "?" uncertain verdicts), `TagSheet` |
 | MyAnimeList data | `services/mal.dart` (via Tenrai, Jikan v4 JSON) | `MyAnimeList`, `JikanPacer`, `MalRatings`, `FactsStore` |
 | Reader | `ui/reader/reader_page.dart`, `ui/reader/page_image.dart`, `core/net_image.dart`, `core/image_store.dart` | `ReaderPage`, `PageShapes`, `PageImage`, `NetImage`, `ImageStore` |
-| Series page | `ui/series_page.dart` | `SeriesPage`, `LinkSourceSheet` (swap or link a source) |
+| Series page | `ui/series_page.dart` (status, notes, cover picker/freeze, mark all read/unread) | `SeriesPage`, `LinkSourceSheet` (swap or link a source) |
 | Library / updates | `services/library_store.dart`, `services/library_jobs.dart`, `services/updates_view.dart`, `ui/library_page.dart`, `ui/updates_page.dart` | `LibraryStore`, `AppSettings`, `LibraryUpdater`, `GenreLookup`, `UpdateSection` |
 | Downloads | `services/library_jobs.dart`, `ui/settings_page.dart` (`DownloadsPage`) | `DownloadManager`, `DownloadJob` |
 | Authors | `ui/author_page.dart`, `AuthorWorksModel` in `library_jobs.dart` | `AuthorPage` |

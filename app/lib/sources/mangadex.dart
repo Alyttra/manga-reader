@@ -25,6 +25,19 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
 
   static Future<Map<String, dynamic>> getJson(Uri url) async => (await Http.json(url, headers: headers)) as Map<String, dynamic>;
 
+  /// Every cover MangaDex has for a title (one per volume or edition): (volume, image URL).
+  static Future<List<(String?, String)>> covers(String ref) async {
+    final json = await getJson(Http.url('$api/cover', [('manga[]', ref), ('limit', '100'), ('order[volume]', 'asc')]));
+    return [
+      for (final c in (json['data'] as List? ?? []))
+        if (c is Map && c['attributes'] is Map && c['attributes']['fileName'] is String)
+          (
+            c['attributes']['volume'] as String?,
+            'https://uploads.mangadex.org/covers/$ref/${c['attributes']['fileName']}.512.jpg',
+          ),
+    ];
+  }
+
   @override
   Future<List<SourceManga>> search(String query) async {
     final q = <(String, String)>[

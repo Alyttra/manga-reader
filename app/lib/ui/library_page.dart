@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/kv.dart';
 import '../models/models.dart';
+import '../services/chapter_service.dart';
 import '../services/library_jobs.dart';
 import '../services/library_store.dart';
 import '../services/tags.dart';
@@ -297,7 +298,7 @@ class _LibraryPageState extends State<LibraryPage> {
       return const EmptyState(
         icon: Icons.collections_bookmark_outlined,
         title: 'Your library is empty',
-        message: 'Find a manga in Search and tap Add to Library.',
+        message: 'Find a manga in Search, open it and set a status to save it here.',
       );
     }
     if (shelf.startsWith('status:')) {
@@ -333,10 +334,18 @@ class _LibraryPageState extends State<LibraryPage> {
           title: 'Status',
           options: [
             for (final st in ReadStatus.values) (st.label, st.name, s.readStatus == st),
-            if (s.readStatus != null) ('Clear status', '', false),
+            if (s.readStatus != null) ('Clear status (remove from library)', '', false),
           ],
         );
-        if (st != null) store.setStatus(ReadStatus.parse(st), s.id);
+        if (st == null) return;
+        final status = ReadStatus.parse(st);
+        List<MergedChapter>? all;
+        if (status == ReadStatus.read) {
+          // Completed means everything is read; use the saved chapter lists.
+          final lists = await ChapterCache.read(s.id);
+          if (lists != null) all = ChapterService.merge(lists, store.sourceOrder(s), s.chapterOverrides);
+        }
+        store.setStatus(status, s.id, chapters: all);
       case 'folders':
         await folderMenu(context, s.id);
       case 'unfolder':
