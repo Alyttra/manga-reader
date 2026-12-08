@@ -187,6 +187,17 @@ class _SearchPageState extends State<SearchPage> {
               Expanded(child: Text('Has ${_langName(store.settings.language)} chapters')),
             ],
           ),
+          Row(
+            children: [
+              const Expanded(child: Text('Minimum chapters (counted on MangaDex)')),
+              DropdownButton<int>(
+                value: _minChoices.contains(model.minChapters) ? model.minChapters : 0,
+                underline: const SizedBox.shrink(),
+                items: [for (final n in _minChoices) DropdownMenuItem(value: n, child: Text(n == 0 ? 'Any' : '$n+'))],
+                onChanged: (v) => model.setMinChapters(v ?? 0),
+              ),
+            ],
+          ),
           if (model.include.isEmpty && model.exclude.isEmpty)
             TextButton.icon(
               style: TextButton.styleFrom(padding: EdgeInsets.zero),
@@ -230,6 +241,8 @@ class _SearchPageState extends State<SearchPage> {
       ),
     );
   }
+
+  static const _minChoices = [0, 5, 10, 20, 30, 50, 100, 200];
 
   static String _langName(String code) => switch (code) {
     'en' => 'English',

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/net_image.dart';
@@ -140,14 +142,21 @@ class MalScoreBadge extends StatefulWidget {
 }
 
 class _MalScoreBadgeState extends State<MalScoreBadge> {
+  Timer? _ask;
+
   @override
   void initState() {
     super.initState();
-    MalRatings.instance.want(widget.title, altTitles: widget.altTitles, malId: widget.malId);
+    // Only ask once the card has stayed on screen a moment: a fast scroll flings past hundreds.
+    if (MalRatings.instance.hasAnswer(widget.title)) return;
+    _ask = Timer(const Duration(milliseconds: 350), () {
+      MalRatings.instance.want(widget.title, altTitles: widget.altTitles, malId: widget.malId);
+    });
   }
 
   @override
   void dispose() {
+    _ask?.cancel();
     MalRatings.instance.cancel(widget.title);
     super.dispose();
   }
@@ -155,7 +164,7 @@ class _MalScoreBadgeState extends State<MalScoreBadge> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: MalRatings.instance,
+      listenable: MalRatings.instance.listenTo(widget.title),
       builder: (context, _) {
         final s = MalRatings.instance.score(widget.title);
         final level = widget.level ?? MalRatings.instance.level(widget.title);
@@ -246,9 +255,17 @@ class SeriesCard extends StatelessWidget {
           Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14)),
           if (sources.isNotEmpty) ...[
             const SizedBox(height: 4),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(children: [for (final s in sources) Padding(padding: const EdgeInsets.only(right: 4), child: SourceBadge(s))]),
+            // One line, clipped: a scroll view per card is costly in a long grid.
+            ClipRect(
+              child: OverflowBox(
+                alignment: Alignment.centerLeft,
+                minWidth: 0,
+                maxWidth: double.infinity,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [for (final s in sources) Padding(padding: const EdgeInsets.only(right: 4), child: SourceBadge(s))],
+                ),
+              ),
             ),
           ],
         ],
