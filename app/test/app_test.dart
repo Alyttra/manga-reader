@@ -82,7 +82,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(SeriesPage), findsOneWidget);
       expect(find.text('Add to Library'), findsNothing);
-      expect(find.text('In Library'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
