@@ -245,6 +245,34 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
     return readable;
   }
 
+  /// How many distinct chapters each of [ids] has in the reading language (from MangaDex's
+  /// aggregate, which counts each chapter number once however many groups posted it).
+  /// A title whose lookup fails is left out of the answer.
+  static Future<Map<String, int>> chapterCounts(List<String> ids) async {
+    final out = <String, int>{};
+    var next = 0;
+    Future<void> worker() async {
+      while (next < ids.length) {
+        final id = ids[next++];
+        try {
+          final json = await getJson(Http.url('$api/manga/$id/aggregate', [('translatedLanguage[]', SourceConfig.language)]));
+          final numbers = <String>{};
+          var listed = 0;
+          final vols = json['volumes'];
+          for (final v in (vols is Map ? vols.values : (vols as List? ?? const []))) {
+            final ch = (v as Map)['chapters'];
+            if (ch is Map) numbers.addAll(ch.keys.cast<String>());
+            if (ch is List) listed += ch.length;
+          }
+          out[id] = numbers.length + listed;
+        } catch (_) {}
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 3; i++) worker()]);
+    return out;
+  }
+
   // ---- Works by author ----
 
   @override

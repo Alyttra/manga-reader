@@ -247,13 +247,14 @@ enum UpdatesSort {
 
 enum ReadStatus {
   reading('Reading'),
-  read('Read'),
-  dropped('Dropped'),
-  planning('Planning to Read');
+  completed('Completed'),
+  planning('Planning to Read'),
+  dropped('Dropped');
 
   const ReadStatus(this.label);
   final String label;
-  static ReadStatus? parse(String? s) => values.where((v) => v.name == s).firstOrNull;
+  /// Saved libraries from before the rename store "read"; it means Completed.
+  static ReadStatus? parse(String? s) => values.where((v) => v.name == (s == 'read' ? 'completed' : s)).firstOrNull;
 }
 
 /// A manga in the app: one entry, linked to any number of sources.

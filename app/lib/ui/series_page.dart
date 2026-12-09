@@ -143,8 +143,12 @@ class _SeriesPageState extends State<SeriesPage> {
 
   void _open(int index, int page) {
     Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute(
-        builder: (_) => ReaderPage(seriesId: widget.seriesId, chapters: _chapters, start: index, startPage: page),
+      // Not a MaterialPageRoute: on iOS that adds a swipe-from-the-left-edge "back" gesture,
+      // which clashes with turning pages. The reader closes with its back button only.
+      PageRouteBuilder(
+        pageBuilder: (_, _, _) => ReaderPage(seriesId: widget.seriesId, chapters: _chapters, start: index, startPage: page),
+        transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child),
+        transitionDuration: const Duration(milliseconds: 180),
       ),
     );
   }
@@ -695,7 +699,7 @@ class _SeriesPageState extends State<SeriesPage> {
     if (pick == null) return;
     final status = ReadStatus.parse(pick);
     final wasSaved = s.inLibrary;
-    if (status == ReadStatus.read && _chapters.isNotEmpty && _chapters.any((c) => !s.isRead(c))) {
+    if (status == ReadStatus.completed && _chapters.isNotEmpty && _chapters.any((c) => !s.isRead(c))) {
       // Completed means everything is read.
       store.setStatus(status, s.id, chapters: _chapters);
     } else {

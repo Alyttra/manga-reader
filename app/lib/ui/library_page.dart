@@ -10,7 +10,8 @@ import 'history_page.dart';
 import 'series_page.dart';
 import 'widgets.dart';
 
-/// Saved titles: All / Reading / Read / Dropped / Planning to Read / your folders, genre filter, sort, search.
+/// Saved titles. Reading comes first, then Completed, Planning to Read, Dropped and your folders.
+/// Each is a toggle, so several can be shown at once (none selected shows everything).
 class LibraryPage extends StatefulWidget {
   const LibraryPage({super.key});
   @override
@@ -22,7 +23,7 @@ class _LibraryPageState extends State<LibraryPage> {
   final updater = LibraryUpdater.instance;
   String _filter = '';
   bool _searching = false;
-  String _shelf = KV.get<String>('libraryShelf') ?? 'all';
+  late Set<String> _shelves = _loadShelves();
   Set<String> _include = {}, _exclude = {};
 
   @override
@@ -31,28 +32,39 @@ class _LibraryPageState extends State<LibraryPage> {
     updater.fillGenres();
   }
 
-  String get _validShelf {
-    if (_shelf.startsWith('folder:') && !store.folders.any((f) => 'folder:${f.id}' == _shelf)) return 'all';
-    return _shelf;
+  /// Saved choice, or Reading on first launch. Older versions saved one shelf in `libraryShelf`
+  /// (with "read" for what is now Completed, and "all" for no filter).
+  static Set<String> _loadShelves() {
+    final saved = KV.get<List>('libraryShelves');
+    if (saved != null) return {for (final e in saved) '$e'};
+    final old = KV.get<String>('libraryShelf');
+    if (old == null) return {'status:reading'};
+    if (old == 'all') return {};
+    return {old == 'status:read' ? 'status:completed' : old};
   }
 
-  void _setShelf(String s) {
-    setState(() => _shelf = s);
-    KV.set('libraryShelf', s);
+  /// Selected shelves that still exist (a deleted folder drops out).
+  Set<String> get _validShelves => {
+    for (final s in _shelves)
+      if (!s.startsWith('folder:') || store.folders.any((f) => 'folder:${f.id}' == s)) s,
+  };
+
+  void _toggleShelf(String s) {
+    setState(() => _shelves = _validShelves..toggle(s));
+    KV.set('libraryShelves', _shelves.toList());
   }
 
   bool _onShelf(Series s, String shelf) {
-    if (shelf == 'all') return true;
     if (shelf.startsWith('status:')) return s.readStatus?.name == shelf.substring(7);
     return store.isIn(s.id, shelf.substring(7));
   }
 
   List<Series> _items() {
-    final shelf = _validShelf;
+    final shelves = _validShelves;
     final f = _filter.toLowerCase();
-    return store.sorted(
+    final items = store.sorted(
       store.library.where((s) {
-        if (!_onShelf(s, shelf)) return false;
+        if (shelves.isNotEmpty && !shelves.any((sh) => _onShelf(s, sh))) return false;
         if (_include.isNotEmpty || _exclude.isNotEmpty) {
           final keys = s.genreKeys;
           if (!_include.every(keys.contains) || _exclude.any(keys.contains)) return false;
@@ -61,13 +73,23 @@ class _LibraryPageState extends State<LibraryPage> {
         return f.isEmpty || has(s.title) || s.altTitles.any(has) || s.authors.any(has) || s.genres.any(has);
       }).toList(),
     );
+    // Grouped Reading, Completed, Planning to Read, Dropped, then titles with no status (folders only).
+    // Within each group, titles with unread chapters come first; the chosen sort order is kept otherwise.
+    int rank(Series s) => (s.readStatus?.index ?? ReadStatus.values.length) * 2 + (s.unreadCount > 0 ? 0 : 1);
+    final ranked = [for (final s in items) (rank(s), s)];
+    return [
+      for (final r in {for (final e in ranked) e.$1}.toList()..sort())
+        for (final e in ranked)
+          if (e.$1 == r) e.$2,
+    ];
   }
 
   String get _title {
-    final shelf = _validShelf;
+    final shelves = _validShelves;
+    if (shelves.length != 1) return 'Library';
+    final shelf = shelves.first;
     if (shelf.startsWith('status:')) return ReadStatus.parse(shelf.substring(7))?.label ?? 'Library';
-    if (shelf.startsWith('folder:')) return store.folders.where((f) => 'folder:${f.id}' == shelf).firstOrNull?.name ?? 'Library';
-    return 'Library';
+    return store.folders.where((f) => 'folder:${f.id}' == shelf).firstOrNull?.name ?? 'Library';
   }
 
   void _openSeries(String id, {bool cont = false}) =>
@@ -214,29 +236,28 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   Widget _shelfBar() {
-    final shelf = _validShelf;
+    final shelves = _validShelves;
     final lib = store.library;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: Row(
         children: [
-          _chip('All', Icons.collections_bookmark_outlined, lib.length, shelf == 'all', () => _setShelf('all')),
           for (final st in ReadStatus.values)
             _chip(
               st.label,
               statusIcon(st),
               lib.where((s) => s.readStatus == st).length,
-              shelf == 'status:${st.name}',
-              () => _setShelf('status:${st.name}'),
+              shelves.contains('status:${st.name}'),
+              () => _toggleShelf('status:${st.name}'),
             ),
           for (final f in store.folders)
             _chip(
               f.name,
               Icons.folder_outlined,
               f.seriesIds.where((id) => store.series[id]?.inLibrary == true).length,
-              shelf == 'folder:${f.id}',
-              () => _setShelf('folder:${f.id}'),
+              shelves.contains('folder:${f.id}'),
+              () => _toggleShelf('folder:${f.id}'),
               onLongPress: () => _folderActions(f),
             ),
           ActionChip(
@@ -246,7 +267,7 @@ class _LibraryPageState extends State<LibraryPage> {
             onPressed: () async {
               final name = await askText(context, title: 'New folder', hint: 'Folder name');
               final f = name == null ? null : store.createFolder(name);
-              if (f != null) _setShelf('folder:${f.id}');
+              if (f != null) _toggleShelf('folder:${f.id}');
             },
           ),
         ],
@@ -292,27 +313,28 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Widget _empty() {
     final filtered = _filter.isNotEmpty || _include.isNotEmpty || _exclude.isNotEmpty;
-    final shelf = _validShelf;
+    final shelves = _validShelves;
     if (filtered) return const EmptyState(icon: Icons.search_off, title: 'No matches', message: 'Try another title or fewer genres.');
-    if (shelf == 'all') {
+    if (shelves.isEmpty) {
       return const EmptyState(
         icon: Icons.collections_bookmark_outlined,
         title: 'Your library is empty',
         message: 'Find a manga in Search, open it and set a status to save it here.',
       );
     }
-    if (shelf.startsWith('status:')) {
-      return EmptyState(
-        icon: Icons.menu_book,
-        title: 'Nothing marked ${ReadStatus.parse(shelf.substring(7))?.label}',
-        message: 'Long-press a title, or open it, to set its status.',
-      );
+    if (shelves.length == 1 && shelves.first.startsWith('folder:')) {
+      return const EmptyState(icon: Icons.folder_open, title: 'This folder is empty', message: 'Long-press a title and choose Folders to add it here.');
     }
-    return const EmptyState(icon: Icons.folder_open, title: 'This folder is empty', message: 'Long-press a title and choose Folders to add it here.');
+    return const EmptyState(
+      icon: Icons.menu_book,
+      title: 'Nothing here yet',
+      message: 'Long-press a title, or open it, to set its status. Turn on another category to see more.',
+    );
   }
 
   Future<void> _cardMenu(Series s) async {
-    final shelf = _validShelf;
+    final folderShelves = _validShelves.where((x) => x.startsWith('folder:'));
+    final shelf = folderShelves.length == 1 ? folderShelves.first : '';
     final pick = await pickFrom<String>(
       context,
       title: s.title,
@@ -340,7 +362,7 @@ class _LibraryPageState extends State<LibraryPage> {
         if (st == null) return;
         final status = ReadStatus.parse(st);
         List<MergedChapter>? all;
-        if (status == ReadStatus.read) {
+        if (status == ReadStatus.completed) {
           // Completed means everything is read; use the saved chapter lists.
           final lists = await ChapterCache.read(s.id);
           if (lists != null) all = ChapterService.merge(lists, store.sourceOrder(s), s.chapterOverrides);
@@ -435,5 +457,11 @@ class _LibraryPageState extends State<LibraryPage> {
         },
       ),
     );
+  }
+}
+
+extension on Set<String> {
+  void toggle(String v) {
+    if (!remove(v)) add(v);
   }
 }
