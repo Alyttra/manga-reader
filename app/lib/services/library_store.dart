@@ -20,8 +20,8 @@ class AppSettings {
   bool showErotica = false;
   bool showPornographic = false;
 
-  /// Discreet privacy switch (left-edge swipe on Library): hides Mature and R18 titles everywhere. Saved across launches.
-  bool hideMature = false;
+  /// Discreet privacy switch (left-edge swipe on Library): hides Mature and R18 titles everywhere. Never saved: every launch starts hidden (the safer view).
+  bool hideMature = true;
   bool dataSaver = false;
 
   /// Swipe direction for every paged title. Shared, not per title, because it gets changed often.
@@ -110,7 +110,6 @@ class AppSettings {
     'showSuggestive': showSuggestive,
     'showErotica': showErotica,
     'showPornographic': showPornographic,
-    'hideMature': hideMature,
     'dataSaver': dataSaver,
     'pageDirection': pageDirection.name,
     'stripWidth': stripWidth,
@@ -147,7 +146,6 @@ class AppSettings {
     s.showSuggestive = v<bool>('showSuggestive') ?? s.showSuggestive;
     s.showErotica = v<bool>('showErotica') ?? s.showErotica;
     s.showPornographic = v<bool>('showPornographic') ?? s.showPornographic;
-    s.hideMature = v<bool>('hideMature') ?? s.hideMature;
     s.dataSaver = v<bool>('dataSaver') ?? s.dataSaver;
     final dir = v<String>('pageDirection');
     if (dir != null) {
