@@ -31,7 +31,7 @@ A quick tour of what the app does, with the parts that are different from other 
 
 - Open a title and tap save to add it to your **Library**.
 - Mark each title **Reading**, **Completed**, **Planning to Read** or **Dropped**, and sort titles into your own **folders** (long-press a folder to manage it). Long-press a card for more options.
-- The Library shows **Reading** first, with titles that still have unread chapters at the top. Tap any status or folder chip to turn it on or off, so you can view several at once; **Show all** clears them.
+- The Library lists **Reading**, **Completed**, **Planning to Read** and **Dropped** in that order, with titles that still have unread chapters first in each. Tap any status or folder chip to turn it on or off, so you can view several at once; with none on, everything shows.
 - Use the genre filter to narrow what you've saved.
 - The **Updates** tab only watches titles marked **Reading**. Pull to check for new chapters, and use **Mark all as seen** to clear the list.
 - **History** (clock icon) shows what you read recently.

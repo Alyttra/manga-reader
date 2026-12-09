@@ -9,7 +9,7 @@ import 'history_page.dart';
 import 'series_page.dart';
 import 'widgets.dart';
 
-/// Saved titles. Reading comes first, then Completed / Dropped / Planning to Read and your folders.
+/// Saved titles. Reading comes first, then Completed, Planning to Read, Dropped and your folders.
 /// Each is a toggle, so several can be shown at once (none selected shows everything).
 class LibraryPage extends StatefulWidget {
   const LibraryPage({super.key});
@@ -53,11 +53,6 @@ class _LibraryPageState extends State<LibraryPage> {
     KV.set('libraryShelves', _shelves.toList());
   }
 
-  void _showAll() {
-    setState(() => _shelves = {});
-    KV.set('libraryShelves', <String>[]);
-  }
-
   bool _onShelf(Series s, String shelf) {
     if (shelf.startsWith('status:')) return s.readStatus?.name == shelf.substring(7);
     return store.isIn(s.id, shelf.substring(7));
@@ -77,12 +72,12 @@ class _LibraryPageState extends State<LibraryPage> {
         return f.isEmpty || has(s.title) || s.altTitles.any(has) || s.authors.any(has) || s.genres.any(has);
       }).toList(),
     );
-    if (!shelves.contains('status:reading')) return items;
-    // Reading titles with chapters still unread come first, then the rest of Reading, then other shelves.
-    int rank(Series s) => s.readStatus != ReadStatus.reading ? 2 : (s.unreadCount > 0 ? 0 : 1);
+    // Grouped Reading, Completed, Planning to Read, Dropped, then titles with no status (folders only).
+    // Within each group, titles with unread chapters come first; the chosen sort order is kept otherwise.
+    int rank(Series s) => (s.readStatus?.index ?? ReadStatus.values.length) * 2 + (s.unreadCount > 0 ? 0 : 1);
     final ranked = [for (final s in items) (rank(s), s)];
     return [
-      for (final r in [0, 1, 2])
+      for (final r in {for (final e in ranked) e.$1}.toList()..sort())
         for (final e in ranked)
           if (e.$1 == r) e.$2,
     ];
@@ -264,16 +259,6 @@ class _LibraryPageState extends State<LibraryPage> {
               () => _toggleShelf('folder:${f.id}'),
               onLongPress: () => _folderActions(f),
             ),
-          if (shelves.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: ActionChip(
-                avatar: const Icon(Icons.collections_bookmark_outlined, size: 18),
-                label: Text('Show all (${lib.length})'),
-                shape: const StadiumBorder(),
-                onPressed: _showAll,
-              ),
-            ),
           ActionChip(
             avatar: const Icon(Icons.create_new_folder_outlined, size: 18),
             label: const Text('New folder'),
@@ -342,7 +327,7 @@ class _LibraryPageState extends State<LibraryPage> {
     return const EmptyState(
       icon: Icons.menu_book,
       title: 'Nothing here yet',
-      message: 'Long-press a title, or open it, to set its status. Tap Show all to see everything you saved.',
+      message: 'Long-press a title, or open it, to set its status. Turn on another category to see more.',
     );
   }
 

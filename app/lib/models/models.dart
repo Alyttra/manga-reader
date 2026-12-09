@@ -248,8 +248,8 @@ enum UpdatesSort {
 enum ReadStatus {
   reading('Reading'),
   completed('Completed'),
-  dropped('Dropped'),
-  planning('Planning to Read');
+  planning('Planning to Read'),
+  dropped('Dropped');
 
   const ReadStatus(this.label);
   final String label;
