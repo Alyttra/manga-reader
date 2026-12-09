@@ -55,7 +55,7 @@ class Taste {
     for (final s in all) {
       if (!s.inLibrary) continue;
       var base = switch (s.readStatus) {
-        ReadStatus.reading || ReadStatus.read => 1.0,
+        ReadStatus.reading || ReadStatus.completed => 1.0,
         ReadStatus.dropped => -1.0,
         ReadStatus.planning || null => 0.0,
       };
@@ -265,7 +265,7 @@ class Recommendations extends ChangeNotifier {
 
       // "Because you read": the three most recently read titles that MyAnimeList knows.
       final recent = store.series.values
-          .where((s) => s.inLibrary && s.malId != null && (s.readStatus == ReadStatus.reading || s.readStatus == ReadStatus.read))
+          .where((s) => s.inLibrary && s.malId != null && (s.readStatus == ReadStatus.reading || s.readStatus == ReadStatus.completed))
           .toList()
         ..sort((a, b) => (b.lastRead ?? b.dateAdded).compareTo(a.lastRead ?? a.dateAdded));
       for (final s in recent.take(3)) {

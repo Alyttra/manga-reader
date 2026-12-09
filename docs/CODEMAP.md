@@ -34,7 +34,7 @@ Tests (`app/test/`): `chapter_merge_test`, `backup_test`, `recommendations_test`
 
 ## Data storage
 All in the app documents/support directory (`path_provider`).
-- `mio_library.json`: saved titles, per-title source choice and per-chapter overrides, read progress, statuses (Reading/Read/Dropped/Planning to Read), folders, updates, `AppSettings`. Written by `LibraryStore`. Field names and the date format (seconds since 2001-01-01) match the old Swift `library.json`, which is only ever read once on first launch for migration. Do not rename fields.
+- `mio_library.json`: saved titles, per-title source choice and per-chapter overrides, read progress, statuses (Reading/Completed/Dropped/Planning to Read; an old stored "read" loads as Completed), folders, updates, `AppSettings`. Written by `LibraryStore`. Field names and the date format (seconds since 2001-01-01) match the old Swift `library.json`, which is only ever read once on first launch for migration. Do not rename fields.
 - `mio_prefs.json`: `KV` store for caches and preferences (MAL scores, tag lists, filters, presets, source quality samples). Loaded at launch, writes batched in the background.
 - Image cache on disk: `ImageStore` (covers, pages, downloads; each image downloaded once).
 - Backups: JSON files, `Mio Backup YYYY-MM-DD HHMM.json` for manual export, `daily-<day>.json` and `<reason>-<ms>.json` for automatic copies. `Backup` also accepts a bare library file.
