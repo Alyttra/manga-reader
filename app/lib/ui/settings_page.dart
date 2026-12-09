@@ -93,16 +93,6 @@ class _SettingsPageState extends State<SettingsPage> {
               SwitchListTile(title: const Text('Show mature titles'), value: st.showErotica, onChanged: (v) => _set((s) => s.showErotica = v)),
               SwitchListTile(title: const Text('Show R18 titles'), value: st.showPornographic, onChanged: (v) => _set((s) => s.showPornographic = v)),
               SwitchListTile(
-                title: const Text('Hide Dropped titles in Discover'),
-                value: st.hideDropped,
-                onChanged: (v) => _set((s) => s.hideDropped = v),
-              ),
-              SwitchListTile(
-                title: const Text('Hide Completed titles in Discover'),
-                value: st.hideCompleted,
-                onChanged: (v) => _set((s) => s.hideCompleted = v),
-              ),
-              SwitchListTile(
                 title: const Text('Data saver (smaller MangaDex images)'),
                 value: st.dataSaver,
                 onChanged: (v) => _set((s) => s.dataSaver = v),

@@ -28,13 +28,6 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> {
   final model = DiscoverModel.instance;
   late final _query = TextEditingController(text: model.query);
-  late final _minChapters = TextEditingController(text: model.minChapters > 0 ? '${model.minChapters}' : '');
-  Timer? _minDebounce;
-
-  void _applyMin() {
-    _minDebounce?.cancel();
-    model.setMinChapters(int.tryParse(_minChapters.text.trim()) ?? 0);
-  }
 
   @override
   void initState() {
@@ -47,8 +40,6 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void dispose() {
     _debounce?.cancel();
-    _minDebounce?.cancel();
-    _minChapters.dispose();
     _query.dispose();
     super.dispose();
   }
@@ -197,32 +188,11 @@ class _SearchPageState extends State<SearchPage> {
               Expanded(child: Text('Has ${_langName(store.settings.language)} chapters')),
             ],
           ),
-          Row(
-            children: [
-              const Expanded(child: Text('Minimum chapters (counted on MangaDex)')),
-              SizedBox(
-                width: 90,
-                child: TextField(
-                  controller: _minChapters,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  textAlign: TextAlign.center,
-                  decoration: const InputDecoration(isDense: true, hintText: 'Any', border: OutlineInputBorder()),
-                  onChanged: (_) {
-                    _minDebounce?.cancel();
-                    _minDebounce = Timer(const Duration(milliseconds: 600), _applyMin);
-                  },
-                  onSubmitted: (_) => _applyMin(),
-                  onTapOutside: (_) => _applyMin(),
-                ),
-              ),
-            ],
-          ),
           if (model.include.isEmpty && model.exclude.isEmpty)
             TextButton.icon(
               style: TextButton.styleFrom(padding: EdgeInsets.zero),
               icon: const Icon(Icons.sell_outlined),
-              label: const Text('Pick tags, languages and levels'),
+              label: const Text('Pick tags, languages and other filters'),
               onPressed: () => openTagSheet(context),
             )
           else
@@ -314,6 +284,21 @@ class TagSheet extends StatefulWidget {
 class _TagSheetState extends State<TagSheet> {
   final model = DiscoverModel.instance;
   String _filter = '';
+  late final _minChapters = TextEditingController(text: model.minChapters > 0 ? '${model.minChapters}' : '');
+  Timer? _minDebounce;
+
+  void _applyMin() {
+    _minDebounce?.cancel();
+    model.setMinChapters(int.tryParse(_minChapters.text.trim()) ?? 0);
+  }
+
+  @override
+  void dispose() {
+    _minDebounce?.cancel();
+    _applyMin();
+    _minChapters.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -344,7 +329,7 @@ class _TagSheetState extends State<TagSheet> {
             children: [
               Row(
                 children: [
-                  Text('Tags', style: Theme.of(context).textTheme.titleLarge),
+                  Text('Filters', style: Theme.of(context).textTheme.titleLarge),
                   const Spacer(),
                   PopupMenuButton<String>(
                     onSelected: (v) {
@@ -368,7 +353,7 @@ class _TagSheetState extends State<TagSheet> {
                 'Tap a tag once to require it, again to leave it out, and a third time to clear it. Tags that mean the same thing on different sites are merged.',
                 style: TextStyle(fontSize: 12, color: cs.outline),
               ),
-              if (f.isEmpty) ...[const SizedBox(height: 16), _presets(cs), const SizedBox(height: 16), _levels(cs, allowed)],
+              if (f.isEmpty) ...[const SizedBox(height: 16), _presets(cs), const SizedBox(height: 16), _levels(cs, allowed), const SizedBox(height: 16), _more(cs)],
               if (model.tags.isEmpty && model.loadingTags)
                 Padding(
                   padding: const EdgeInsets.all(40),
@@ -470,6 +455,59 @@ class _TagSheetState extends State<TagSheet> {
                 ToggleChip(label: p.name, on: model.isCurrent(p), onTap: () => model.apply(p)),
             ],
           ),
+      ],
+    );
+  }
+
+  /// Minimum chapters and which saved titles to hide.
+  Widget _more(ColorScheme cs) {
+    final store = LibraryStore.instance;
+    final st = store.settings;
+    void set(void Function() change) {
+      setState(change);
+      store.settingsChanged();
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text('Minimum chapters', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            ),
+            SizedBox(
+              width: 90,
+              child: TextField(
+                controller: _minChapters,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                textAlign: TextAlign.center,
+                decoration: const InputDecoration(isDense: true, hintText: 'Any', border: OutlineInputBorder()),
+                onChanged: (_) {
+                  _minDebounce?.cancel();
+                  _minDebounce = Timer(const Duration(milliseconds: 600), _applyMin);
+                },
+                onSubmitted: (_) => _applyMin(),
+                onTapOutside: (_) => _applyMin(),
+              ),
+            ),
+          ],
+        ),
+        Text("Chapters are counted on MangaDex. Titles with no MangaDex copy still show, marked with a ?.", style: TextStyle(fontSize: 12, color: cs.outline)),
+        const SizedBox(height: 8),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Hide Dropped titles'),
+          value: st.hideDropped,
+          onChanged: (v) => set(() => st.hideDropped = v),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Hide Completed titles'),
+          value: st.hideCompleted,
+          onChanged: (v) => set(() => st.hideCompleted = v),
+        ),
       ],
     );
   }
