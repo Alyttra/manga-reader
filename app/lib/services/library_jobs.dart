@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/http.dart';
+import '../core/image_store.dart';
 import '../models/models.dart';
 import '../sources/mangadex.dart';
 import '../sources/source.dart';
@@ -353,23 +354,28 @@ class DownloadManager extends ChangeNotifier {
     for (var i = 0; i < pages.length; i++) {
       if (!queue.contains(j)) return; // cancelled
       final page = pages[i];
-      List<int>? bytes;
-      Object? lastError;
-      for (var attempt = 0; attempt < 3 && bytes == null; attempt++) {
-        try {
-          bytes = (await Http.send(Uri.parse(page.url), headers: page.headers)).bodyBytes;
-        } catch (e) {
-          lastError = e;
-          await Future.delayed(Duration(seconds: attempt + 1));
-        }
-      }
-      if (bytes == null) throw lastError ?? SourceError('An image could not be read.');
       final path = Uri.parse(page.url).path.toLowerCase();
       final dot = path.lastIndexOf('.');
       final ext = dot >= 0 && const ['jpg', 'jpeg', 'png', 'webp', 'gif'].contains(path.substring(dot + 1))
           ? path.substring(dot + 1)
           : 'jpg';
-      await File('${target.path}/${(i + 1).toString().padLeft(4, '0')}.$ext').writeAsBytes(bytes);
+      final dest = '${target.path}/${(i + 1).toString().padLeft(4, '0')}.$ext';
+      Object? lastError;
+      var saved = false;
+      for (var attempt = 0; attempt < 3 && !saved; attempt++) {
+        try {
+          // Downloaded on the image worker thread (never the one that draws the screen) and
+          // copied natively, so a download in progress can't be felt as scroll lag. A page the
+          // reader already fetched is simply copied from the cache.
+          final cached = await ImageStore.instance.file(page.url, headers: page.headers);
+          await File(cached).copy(dest);
+          saved = true;
+        } catch (e) {
+          lastError = e;
+          await Future.delayed(Duration(seconds: attempt + 1));
+        }
+      }
+      if (!saved) throw lastError ?? SourceError('An image could not be read.');
       j.done = i + 1;
       notifyListeners();
     }

@@ -46,6 +46,10 @@ class AppSettings {
   /// Discover hides titles with no readable chapters in the reading language (on by default).
   bool hasChaptersOnly = true;
 
+  /// Discover and search hide titles whose saved status is Dropped / Completed (on by default).
+  bool hideDropped = true;
+  bool hideCompleted = true;
+
   /// Picks the sharpest, least compressed copy of each chapter (one sample page per copy, per title).
   bool autoQuality = true;
 
@@ -117,6 +121,8 @@ class AppSettings {
     'updatesSort': updatesSort.name,
     'domainOverrides': domainOverrides,
     'hasChaptersOnly': hasChaptersOnly,
+    'hideDropped': hideDropped,
+    'hideCompleted': hideCompleted,
     'autoQuality': autoQuality,
     'manualOrder': manualOrder,
     'sourceSwaps': {for (final e in sourceSwaps.entries) e.key: [e.value.$1, e.value.$2]},
@@ -159,6 +165,8 @@ class AppSettings {
         if (e.key is String && e.value is String) e.key as String: e.value as String,
     };
     s.hasChaptersOnly = v<bool>('hasChaptersOnly') ?? s.hasChaptersOnly;
+    s.hideDropped = v<bool>('hideDropped') ?? s.hideDropped;
+    s.hideCompleted = v<bool>('hideCompleted') ?? s.hideCompleted;
     s.autoQuality = v<bool>('autoQuality') ?? s.autoQuality;
     // Older saves: an order that differs from the default was dragged by hand.
     s.manualOrder = v<bool>('manualOrder') ?? !listEquals(s.sourceOrder, SourceRegistry.defaultOrder.where(s.sourceOrder.contains).toList());
@@ -273,6 +281,14 @@ class LibraryStore extends ChangeNotifier {
     if (s == null) return;
     change(s);
     changed();
+  }
+
+  /// The reading status of the saved series that owns any of [links], without creating one.
+  ReadStatus? statusOf(List<SourceManga> links) {
+    for (final s in series.values) {
+      if (s.readStatus != null && links.any((l) => s.link(l.source)?.ref == l.ref)) return s.readStatus;
+    }
+    return null;
   }
 
   /// Finds the saved series for a set of source entries, or creates one. One entry per manga.
