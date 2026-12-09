@@ -10,6 +10,7 @@ import '../services/library_store.dart';
 import '../services/mal.dart';
 import '../services/source_quality.dart';
 import '../services/tags.dart';
+import '../sources/mangadex.dart';
 import '../sources/source.dart';
 import 'author_page.dart';
 import 'reader/reader_page.dart';
@@ -224,7 +225,29 @@ class _SeriesPageState extends State<SeriesPage> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SizedBox(width: 140, child: CoverImage(url: s.coverUrl, source: s.coverSource)),
+              SizedBox(
+                width: 140,
+                child: Stack(
+                  children: [
+                    GestureDetector(
+                      onTap: () => _pickCover(s),
+                      child: CoverImage(url: s.coverUrl, source: s.coverSource),
+                    ),
+                    Positioned(
+                      right: 4,
+                      bottom: 4,
+                      child: GestureDetector(
+                        onTap: () => _pickCover(s),
+                        child: CircleAvatar(
+                          radius: 14,
+                          backgroundColor: Colors.black54,
+                          child: Icon(s.coverLocked ? Icons.lock : Icons.photo_library_outlined, size: 15, color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
@@ -260,23 +283,10 @@ class _SeriesPageState extends State<SeriesPage> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        FilledButton.icon(
-                          style: s.inLibrary ? FilledButton.styleFrom(backgroundColor: Colors.green) : null,
-                          onPressed: () {
-                            if (s.inLibrary) {
-                              store.remove(s.id);
-                            } else {
-                              store.addToLibrary(s.id);
-                              LibraryUpdater.instance.fillGenresFor(s.id);
-                            }
-                          },
-                          icon: Icon(s.inLibrary ? Icons.check : Icons.add),
-                          label: Text(s.inLibrary ? 'In Library' : 'Add to Library'),
-                        ),
                         OutlinedButton.icon(
                           onPressed: () => _statusMenu(s),
                           icon: Icon(statusIcon(s.readStatus), color: s.readStatus == null ? null : statusColor(s.readStatus!)),
-                          label: Text(s.readStatus?.label ?? 'Set status'),
+                          label: Text(s.readStatus?.label ?? 'Add to Library'),
                         ),
                         OutlinedButton.icon(
                           onPressed: () => folderMenu(context, s.id),
@@ -313,6 +323,8 @@ class _SeriesPageState extends State<SeriesPage> {
               ],
             ),
           ],
+          const SizedBox(height: 12),
+          _notes(s),
           if ((s.summary ?? '').isNotEmpty) ...[
             const SizedBox(height: 12),
             GestureDetector(
@@ -331,6 +343,22 @@ class _SeriesPageState extends State<SeriesPage> {
           ),
           const SizedBox(height: 12),
           _downloadAll(s, chapters),
+          if (chapters.isNotEmpty && unread < chapters.length) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final ok = await confirm(
+                  context,
+                  'Mark all chapters as unread?',
+                  message: 'Read progress for this title is cleared so you can start over. The status stays as it is.',
+                  action: 'Mark all as unread',
+                );
+                if (ok) store.markAllUnread(s.id);
+              },
+              icon: const Icon(Icons.restart_alt),
+              label: const Text('Mark all as unread'),
+            ),
+          ],
           if (chapters.isNotEmpty && unread > 0) ...[
             const SizedBox(height: 8),
             OutlinedButton.icon(
@@ -669,7 +697,158 @@ class _SeriesPageState extends State<SeriesPage> {
       ],
     );
     if (pick == null) return;
-    store.setStatus(ReadStatus.parse(pick), s.id);
+    final status = ReadStatus.parse(pick);
+    final wasSaved = s.inLibrary;
+    if (status == ReadStatus.completed && _chapters.isNotEmpty && _chapters.any((c) => !s.isRead(c))) {
+      // Completed means everything is read.
+      store.setStatus(status, s.id, chapters: _chapters);
+    } else {
+      store.setStatus(status, s.id);
+    }
+    if (status != null && !wasSaved) LibraryUpdater.instance.fillGenresFor(s.id);
+  }
+
+  /// Choose a cover from what the sources have and freeze it, or release a frozen one.
+  Future<void> _pickCover(Series s) async {
+    final md = s.links.where((l) => l.source == 'mangadex').firstOrNull;
+    final fromLinks = <(String?, String, SourceID)>[
+      for (final l in s.links)
+        if (l.coverUrl != null) (SourceRegistry.name(l.source), l.coverUrl!, l.source),
+    ];
+    final future = md == null ? Future.value(<(String?, String)>[]) : MangaDexSource.covers(md.ref).catchError((_) => <(String?, String)>[]);
+    final picked = await showModalBottomSheet<(String, SourceID)?>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: FutureBuilder<List<(String?, String)>>(
+          future: future,
+          builder: (context, snap) {
+            final seen = <String>{};
+            final all = <(String, String, SourceID)>[
+              for (final c in fromLinks)
+                if (seen.add(c.$2)) (c.$1 ?? '', c.$2, c.$3),
+              for (final c in snap.data ?? const <(String?, String)>[])
+                if (seen.add(c.$2)) (c.$1 == null ? 'MangaDex' : 'Vol. ${c.$1}', c.$2, 'mangadex'),
+            ];
+            return SizedBox(
+              height: MediaQuery.sizeOf(context).height * 0.75,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text('Choose a cover', style: Theme.of(context).textTheme.titleMedium),
+                        ),
+                        if (snap.connectionState != ConnectionState.done)
+                          const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                        if (s.coverLocked) TextButton(onPressed: () => Navigator.pop(context, ('', '')), child: const Text('Unfreeze')),
+                      ],
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 20),
+                    child: Align(alignment: Alignment.centerLeft, child: Text('The cover you pick stays, even if a site changes it.')),
+                  ),
+                  Expanded(
+                    child: GridView.builder(
+                      padding: const EdgeInsets.all(16),
+                      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 130,
+                        childAspectRatio: 0.55,
+                        crossAxisSpacing: 10,
+                        mainAxisSpacing: 10,
+                      ),
+                      itemCount: all.length,
+                      itemBuilder: (context, i) {
+                        final c = all[i];
+                        return GestureDetector(
+                          onTap: () => Navigator.pop(context, (c.$2, c.$3)),
+                          child: Column(
+                            children: [
+                              Expanded(
+                                child: DecoratedBox(
+                                  position: DecorationPosition.foreground,
+                                  decoration: BoxDecoration(
+                                    border: c.$2 == s.coverUrl ? Border.all(color: Theme.of(context).colorScheme.primary, width: 3) : null,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: CoverImage(url: c.$2, source: c.$3),
+                                ),
+                              ),
+                              Text(c.$1, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    if (picked == null) return;
+    if (picked.$1.isEmpty) {
+      store.unfreezeCover(s.id);
+    } else {
+      store.setCover(s.id, picked.$1, picked.$2);
+    }
+  }
+
+  Widget _notes(Series s) {
+    final cs = Theme.of(context).colorScheme;
+    final has = (s.notes ?? '').isNotEmpty;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => _editNotes(s),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: cs.surfaceContainerHighest, borderRadius: BorderRadius.circular(12)),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.sticky_note_2_outlined, size: 18, color: cs.outline),
+            const SizedBox(width: 8),
+            Expanded(
+              child: has
+                  ? Text(s.notes!)
+                  : Text('Add a note (e.g. which volume cover is this one?)', style: TextStyle(color: cs.outline)),
+            ),
+            Icon(Icons.edit_outlined, size: 16, color: cs.outline),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editNotes(Series s) async {
+    final c = TextEditingController(text: s.notes ?? '');
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Notes'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          minLines: 3,
+          maxLines: 8,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(hintText: 'Anything to help you remember this title'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, c.text), child: const Text('Save')),
+        ],
+      ),
+    );
+    c.dispose();
+    if (saved != null) store.setNotes(s.id, saved);
   }
 }
 

@@ -346,11 +346,19 @@ class LibraryStore extends ChangeNotifier {
     }
   });
 
-  /// Setting any status also keeps the title in the library.
-  void setStatus(ReadStatus? status, String id) {
+  /// Setting any status also keeps the title in the library; clearing it removes the title.
+  /// Passing [chapters] with the Read status marks every one of them read.
+  void setStatus(ReadStatus? status, String id, {List<MergedChapter>? chapters}) {
+    if (status == null) {
+      remove(id);
+      return;
+    }
+    if (status == ReadStatus.completed && chapters != null && chapters.isNotEmpty) {
+      markReadThrough(id, chapters, chapters.length - 1);
+    }
     mutate(id, (s) {
       s.readStatus = status;
-      if (status != null && !s.inLibrary) {
+      if (!s.inLibrary) {
         s.inLibrary = true;
         s.dateAdded = DateTime.now();
         SyncMarks.set(SyncMarks.key(['lib', id]), true);
@@ -371,6 +379,38 @@ class LibraryStore extends ChangeNotifier {
     updates.removeWhere((u) => u.seriesId == id);
     changed();
   }
+
+  /// Marks every chapter unread and resets the resume point, for rereading.
+  void markAllUnread(String id) {
+    mutate(id, (s) {
+      for (final k in s.readChapters) {
+        markRead(id, k, false);
+      }
+      s.readChapters.clear();
+      s.lastChapterKey = null;
+      s.lastPageIndex = 0;
+      s.lastPageCount = null;
+    });
+  }
+
+  /// Picks a cover and keeps it ("freezes" it) until [unfreeze]; null url resets to the sources' own.
+  void setCover(String id, String url, SourceID source) => mutate(id, (s) {
+    s.coverUrl = url;
+    s.coverSource = source;
+    s.coverLocked = true;
+  });
+
+  void unfreezeCover(String id) => mutate(id, (s) {
+    s.coverLocked = false;
+    final m = s.links.where((l) => l.coverUrl != null).firstOrNull;
+    if (m != null) {
+      s.coverUrl = m.coverUrl;
+      s.coverSource = m.source;
+    }
+  });
+
+  /// Saves a personal note (empty clears it).
+  void setNotes(String id, String text) => mutate(id, (s) => s.notes = text.trim());
 
   /// Marks every chapter up to and including [index] as read and moves the resume point past it.
   void markReadThrough(String id, List<MergedChapter> all, int index) {

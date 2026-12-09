@@ -29,7 +29,9 @@ A quick tour of what the app does, with the parts that are different from other 
 
 ## Your library
 
-- Open a title and tap save to add it to your **Library**.
+- Open a title and set a status to add it to your **Library**; clearing the status removes it. Marking a title **Completed** marks every chapter read, and **Mark all as unread** on the title page resets progress for a reread.
+- Each title has a **note** box on its page (for example, which volume cover is which). Notes sync with your library.
+- Tap a title's cover to **choose and freeze** a different one (MangaDex volume covers included). A frozen cover stays even if a site changes it; tap it again to unfreeze.
 - Mark each title **Reading**, **Completed**, **Planning to Read** or **Dropped**, and sort titles into your own **folders** (long-press a folder to manage it). Long-press a card for more options.
 - The Library lists **Reading**, **Completed**, **Planning to Read** and **Dropped** in that order, with titles that still have unread chapters first in each. Tap any status or folder chip to turn it on or off, so you can view several at once; with none on, everything shows.
 - Use the genre filter to narrow what you've saved.

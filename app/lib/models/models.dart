@@ -277,6 +277,9 @@ class Series {
   List<String> altTitles = [];
   String? coverUrl;
   SourceID? coverSource;
+
+  /// True once the user picked a cover; it then stays whatever the sources change.
+  bool coverLocked = false;
   String? summary;
   List<String> authors = [];
   String? status;
@@ -292,6 +295,9 @@ class Series {
   DateTime dateAdded = DateTime.now();
   DateTime? lastRead;
   Set<String> readChapters = {};
+
+  /// Personal note about this title (e.g. how to tell volumes apart). Empty string once cleared, so sync merges see the clear.
+  String? notes;
   String? lastChapterKey;
   int lastPageIndex = 0;
   int? lastPageCount;
@@ -317,7 +323,7 @@ class Series {
     }
     if (summary == null || summary!.isEmpty) summary = m.summary;
     if (authors.isEmpty) authors = [...m.authors];
-    if (coverUrl == null) {
+    if (coverUrl == null && !coverLocked) {
       coverUrl = m.coverUrl;
       coverSource = m.source;
     }
@@ -351,6 +357,7 @@ class Series {
     'altTitles': altTitles,
     if (coverUrl != null) 'coverURL': coverUrl,
     if (coverSource != null) 'coverSource': coverSource,
+    if (coverLocked) 'coverLocked': true,
     if (summary != null) 'summary': summary,
     'authors': authors,
     if (status != null) 'status': status,
@@ -369,6 +376,7 @@ class Series {
     if (stripWidth != null) 'stripWidth': stripWidth,
     'chapterCount': chapterCount,
     if (latestChapter != null) 'latestChapter': latestChapter,
+    if (notes != null) 'notes': notes,
     if (readStatus != null) 'readStatus': readStatus!.name,
     'genres': genres,
     if (genresChecked != null) 'genresChecked': dateToJson(genresChecked),
@@ -384,6 +392,7 @@ class Series {
       ..altTitles = _strings(j['altTitles'])
       ..coverUrl = j['coverURL'] as String?
       ..coverSource = j['coverSource'] as String?
+      ..coverLocked = j['coverLocked'] == true
       ..summary = j['summary'] as String?
       ..authors = _strings(j['authors'])
       ..status = j['status'] as String?
@@ -408,6 +417,7 @@ class Series {
       ..stripWidth = (j['stripWidth'] as num?)?.toDouble()
       ..chapterCount = (j['chapterCount'] as num?)?.toInt() ?? 0
       ..latestChapter = (j['latestChapter'] as num?)?.toDouble()
+      ..notes = j['notes'] as String?
       ..readStatus = ReadStatus.parse(j['readStatus'] as String?)
       ..genres = _strings(j['genres'])
       ..genresChecked = dateFromJson(j['genresChecked'])
