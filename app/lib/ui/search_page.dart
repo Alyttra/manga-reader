@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/models.dart';
@@ -27,6 +28,13 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> {
   final model = DiscoverModel.instance;
   late final _query = TextEditingController(text: model.query);
+  late final _minChapters = TextEditingController(text: model.minChapters > 0 ? '${model.minChapters}' : '');
+  Timer? _minDebounce;
+
+  void _applyMin() {
+    _minDebounce?.cancel();
+    model.setMinChapters(int.tryParse(_minChapters.text.trim()) ?? 0);
+  }
 
   @override
   void initState() {
@@ -39,6 +47,8 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _minDebounce?.cancel();
+    _minChapters.dispose();
     _query.dispose();
     super.dispose();
   }
@@ -190,11 +200,21 @@ class _SearchPageState extends State<SearchPage> {
           Row(
             children: [
               const Expanded(child: Text('Minimum chapters (counted on MangaDex)')),
-              DropdownButton<int>(
-                value: _minChoices.contains(model.minChapters) ? model.minChapters : 0,
-                underline: const SizedBox.shrink(),
-                items: [for (final n in _minChoices) DropdownMenuItem(value: n, child: Text(n == 0 ? 'Any' : '$n+'))],
-                onChanged: (v) => model.setMinChapters(v ?? 0),
+              SizedBox(
+                width: 90,
+                child: TextField(
+                  controller: _minChapters,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  textAlign: TextAlign.center,
+                  decoration: const InputDecoration(isDense: true, hintText: 'Any', border: OutlineInputBorder()),
+                  onChanged: (_) {
+                    _minDebounce?.cancel();
+                    _minDebounce = Timer(const Duration(milliseconds: 600), _applyMin);
+                  },
+                  onSubmitted: (_) => _applyMin(),
+                  onTapOutside: (_) => _applyMin(),
+                ),
               ),
             ],
           ),
@@ -241,8 +261,6 @@ class _SearchPageState extends State<SearchPage> {
       ),
     );
   }
-
-  static const _minChoices = [0, 5, 10, 20, 30, 50, 100, 200];
 
   static String _langName(String code) => switch (code) {
     'en' => 'English',

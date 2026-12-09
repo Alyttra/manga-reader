@@ -60,6 +60,6 @@ A quick tour of what the app does, with the parts that are different from other 
 ## Things worth knowing
 
 - **iPad/iPhone installs expire after 7 days** unless refreshed. See the [install guide](INSTALL.md).
-- Discover can hide titles you've marked Dropped or Completed (both on by default; turn either off in Settings), and has a **Minimum chapters** filter. Chapters are counted on MangaDex; titles with no MangaDex copy are still shown, marked with a "?".
+- Discover can hide titles you've marked Dropped or Completed (both on by default; turn either off in Settings), and has a **Minimum chapters** filter (type any number). Chapters are counted on MangaDex; titles with no MangaDex copy are still shown, marked with a "?".
 - Some titles are mature. The Ecchi, Mature and R18 switches in Settings control what shows up in Search, along with tags for quick access.
 - Questions, bugs, ideas: **Settings › Send feedback**.
