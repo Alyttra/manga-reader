@@ -167,7 +167,7 @@ class DiscoverModel extends ChangeNotifier {
     var dropped = 0, completed = 0;
     for (final s in st.series.values) {
       if (s.readStatus == ReadStatus.dropped) dropped++;
-      if (s.readStatus == ReadStatus.read) completed++;
+      if (s.readStatus == ReadStatus.completed) completed++;
     }
     final sig = Object.hash(st.settings.hideDropped, st.settings.hideCompleted, dropped, completed);
     if (sig != _hiddenSig) {
@@ -339,7 +339,7 @@ class DiscoverModel extends ChangeNotifier {
       if (a.$1 != _Verdict.show) continue;
       if (hideSaved) {
         final st = LibraryStore.instance.statusOf(r.links);
-        if ((st == ReadStatus.dropped && settings.hideDropped) || (st == ReadStatus.read && settings.hideCompleted)) continue;
+        if ((st == ReadStatus.dropped && settings.hideDropped) || (st == ReadStatus.completed && settings.hideCompleted)) continue;
       }
       out.add(Shown(r, a.$2, a.$3));
     }
