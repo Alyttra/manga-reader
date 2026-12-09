@@ -59,7 +59,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
     return ListenableBuilder(
       listenable: Listenable.merge([store, updater]),
       builder: (context, _) {
-        final visible = store.updates.where((u) => store.series[u.seriesId]?.inLibrary == true).toList();
+        final visible = store.updates.where((u) => store.series[u.seriesId]?.inLibrary == true && !store.isHiddenMature(store.series[u.seriesId]!)).toList();
         final settings = store.settings;
         final byTitle = settings.updatesGroup == UpdatesGroup.title;
         final sections = buildUpdateSections(
