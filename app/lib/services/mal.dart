@@ -239,6 +239,19 @@ class MalRatings extends ChangeNotifier {
 
   static String key(String title) => TitleMatcher.normalize(title);
 
+  final Map<String, _KeyNotifier> _keyed = {};
+
+  /// Changes when this one title's score arrives, so a card redraws only for its own answer.
+  Listenable listenTo(String title) => _keyed.putIfAbsent(key(title), _KeyNotifier.new);
+
+  /// True once a lookup for the title has finished (found or not found), or failed.
+  bool hasAnswer(String title) {
+    final k = key(title);
+    return _fresh(k);
+  }
+
+  void _poke(String k) => _keyed[k]?.poke();
+
   double? score(String title) {
     final s = _scores[key(title)];
     return (s == null || s < 0) ? null : s;
@@ -287,6 +300,9 @@ class MalRatings extends ChangeNotifier {
       }
     }
     _scheduleSave();
+    for (final n in _keyed.values) {
+      n.poke();
+    }
     notifyListeners();
   }
 
@@ -328,6 +344,7 @@ class MalRatings extends ChangeNotifier {
         if (failuresInARow >= 3) await Future.delayed(const Duration(seconds: 10));
       }
       _inFlight = null;
+      _poke(next.$1);
       notifyListeners();
     }
     _pumping = false;
@@ -343,6 +360,10 @@ class MalRatings extends ChangeNotifier {
       });
     });
   }
+}
+
+class _KeyNotifier extends ChangeNotifier {
+  void poke() => notifyListeners();
 }
 
 /// What a lookup learned about one title: its tags, original language and content level.

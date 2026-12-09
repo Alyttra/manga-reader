@@ -71,6 +71,7 @@ class DiscoverModel extends ChangeNotifier {
     _loadPresets();
     FactsStore.instance.addListener(_factsChanged);
     MalRatings.instance.addListener(_scoresChanged);
+    LibraryStore.instance.addListener(_libraryChanged);
   }
   static final instance = DiscoverModel._();
 
@@ -87,6 +88,9 @@ class DiscoverModel extends ChangeNotifier {
   BrowseSort sort = BrowseSort.popular;
   Set<ContentRating> ratings = {ContentRating.safe, ContentRating.suggestive};
   Set<OriginalLanguage> languages = OriginalLanguage.values.toSet();
+
+  /// Hide titles with fewer chapters than this (0 = no limit). Counted on MangaDex, in the reading language.
+  int minChapters = 0;
 
   /// The title being searched for. Empty means plain browsing. Never saved.
   String query = '';
@@ -117,12 +121,60 @@ class DiscoverModel extends ChangeNotifier {
   final Set<String> _mdReadable = {};
   final Set<String> _mdChecked = {};
 
+  /// MangaDex chapter counts (live); ids missing from the map after checking have unknown counts.
+  final Map<String, int> _mdCounts = {};
+  final Set<String> _mdCountChecked = {};
+
   Set<ContentRating> get effectiveRatings {
     final r = ratings.intersection(_allowed);
     return r.isEmpty ? _allowed : r;
   }
 
   bool get hasChaptersOnly => LibraryStore.instance.settings.hasChaptersOnly;
+
+  // Many things report progress at once while results load. Redraw at most every 150 ms,
+  // and work out the visible list once per redraw, so scrolling is never starved.
+  Timer? _notifyGate;
+  bool _notifyQueued = false;
+  List<Shown>? _visibleCache;
+  int? _checkingCache;
+
+  @override
+  void notifyListeners() {
+    _visibleCache = null;
+    _checkingCache = null;
+    if (_notifyGate != null) {
+      _notifyQueued = true;
+      return;
+    }
+    super.notifyListeners();
+    _notifyGate = Timer(const Duration(milliseconds: 150), () {
+      _notifyGate = null;
+      if (_notifyQueued) {
+        _notifyQueued = false;
+        notifyListeners();
+      }
+    });
+  }
+
+  Object? _hiddenSig;
+
+  /// The saved Dropped / Completed titles hidden from results changed (a status was set, or a setting flipped).
+  void _libraryChanged() {
+    _visibleCache = null;
+    _checkingCache = null;
+    final st = LibraryStore.instance;
+    var dropped = 0, completed = 0;
+    for (final s in st.series.values) {
+      if (s.readStatus == ReadStatus.dropped) dropped++;
+      if (s.readStatus == ReadStatus.read) completed++;
+    }
+    final sig = Object.hash(st.settings.hideDropped, st.settings.hideCompleted, dropped, completed);
+    if (sig != _hiddenSig) {
+      _hiddenSig = sig;
+      if (_found.isNotEmpty) notifyListeners();
+    }
+  }
 
   void _factsChanged() {
     if (_found.isNotEmpty) notifyListeners();
@@ -274,12 +326,24 @@ class DiscoverModel extends ChangeNotifier {
   bool get _needLevel => effectiveRatings.length < ContentRating.values.length;
   bool get _needLanguage => languages.length < OriginalLanguage.values.length;
 
-  List<Shown> get visible {
+  List<Shown> get visible => _visibleCache ??= _computeVisible();
+
+  List<Shown> _computeVisible() {
     final out = <Shown>[];
+    final settings = LibraryStore.instance.settings;
+    final hideSaved = settings.hideDropped || settings.hideCompleted;
+    var checking = 0;
     for (final r in _found) {
       final a = _assess(r);
-      if (a.$1 == _Verdict.show) out.add(Shown(r, a.$2, a.$3));
+      if (a.$1 == _Verdict.checking) checking++;
+      if (a.$1 != _Verdict.show) continue;
+      if (hideSaved) {
+        final st = LibraryStore.instance.statusOf(r.links);
+        if ((st == ReadStatus.dropped && settings.hideDropped) || (st == ReadStatus.read && settings.hideCompleted)) continue;
+      }
+      out.add(Shown(r, a.$2, a.$3));
     }
+    _checkingCache = checking;
     if (sort == BrowseSort.rating) {
       // Highest MyAnimeList score first; titles without a score yet go last, in the order found.
       double score(Shown s) {
@@ -300,7 +364,10 @@ class DiscoverModel extends ChangeNotifier {
     return out;
   }
 
-  int get checkingCount => _found.where((r) => _assess(r).$1 == _Verdict.checking).length;
+  int get checkingCount {
+    _visibleCache ??= _computeVisible();
+    return _checkingCache ?? 0;
+  }
 
   (_Verdict, ContentRating?, List<String>) _assess(SearchResult r) {
     final tagSet = <String>{}, guaranteed = <String>{};
@@ -332,6 +399,23 @@ class DiscoverModel extends ChangeNotifier {
       final id = mdLinks.first.ref;
       if (!_mdChecked.contains(id)) return (_Verdict.checking, null, const []);
       if (!_mdReadable.contains(id)) return (_Verdict.hide, null, const []);
+    }
+
+    // "Minimum chapters": counted on the MangaDex copy. Titles with no MangaDex copy can't be counted.
+    var countUnknown = false;
+    if (minChapters > 0) {
+      if (hasMangaDex) {
+        final id = mdLinks.first.ref;
+        if (!_mdCountChecked.contains(id)) return (_Verdict.checking, null, const []);
+        final n = _mdCounts[id];
+        if (n == null) {
+          countUnknown = true;
+        } else if (n < minChapters) {
+          return (_Verdict.hide, null, const []);
+        }
+      } else {
+        countUnknown = true;
+      }
     }
 
     final titles = r.allTitles;
@@ -374,6 +458,7 @@ class DiscoverModel extends ChangeNotifier {
         );
       }
     }
+    if (countUnknown) doubts.add("Chapter count unknown: only MangaDex's chapters can be counted, so the minimum-chapters filter couldn't be checked.");
     if (_needLevel && !effectiveRatings.contains(level)) return (_Verdict.hide, level, const []);
     if (_needLanguage) {
       if (lang != null) {
@@ -405,6 +490,8 @@ class DiscoverModel extends ChangeNotifier {
     _serverTags.clear();
     _mdChecked.clear();
     _mdReadable.clear();
+    _mdCounts.clear();
+    _mdCountChecked.clear();
     waitingOn = {};
     FactsStore.instance.clearQueue();
     failures = {};
@@ -486,6 +573,7 @@ class DiscoverModel extends ChangeNotifier {
             ChapterService.add(m, _found);
           }
           if (id == 'mangadex' && hasChaptersOnly) _checkReadable([for (final m in r.$2) m.ref], gen);
+          if (id == 'mangadex') _checkCounts([for (final m in r.$2) m.ref], gen);
           _lookUpUnknowns();
         } else {
           failures[id] = r.$3 ?? 'Failed';
@@ -566,6 +654,7 @@ class DiscoverModel extends ChangeNotifier {
           ChapterService.add(h.manga, _found);
         }
         if (id == 'mangadex' && hasChaptersOnly) _checkReadable([for (final h in fresh) h.manga.ref], gen);
+        if (id == 'mangadex') _checkCounts([for (final h in fresh) h.manga.ref], gen);
         _lookUpUnknowns();
         notifyListeners();
       }),
@@ -586,6 +675,26 @@ class DiscoverModel extends ChangeNotifier {
     }
     _mdChecked.addAll(ids);
     notifyListeners();
+  }
+
+  /// Counts chapters for MangaDex titles, only while a minimum-chapters filter is on.
+  Future<void> _checkCounts(List<String> ids, int gen) async {
+    if (minChapters <= 0) return;
+    final todo = [for (final id in ids) if (!_mdCountChecked.contains(id)) id];
+    if (todo.isEmpty) return;
+    final counts = await MangaDexSource.chapterCounts(todo);
+    if (gen != _generation) return;
+    _mdCounts.addAll(counts);
+    _mdCountChecked.addAll(todo);
+    notifyListeners();
+  }
+
+  void setMinChapters(int n) {
+    if (n == minChapters) return;
+    minChapters = n;
+    _saveFilters();
+    // Count what is already on screen; new pages are counted as they load.
+    _checkCounts([for (final r in _found) for (final l in r.links) if (l.source == 'mangadex') l.ref], _generation);
   }
 
   /// Looks up every title that has no MangaDex copy, for its rating, tags and language.
@@ -708,6 +817,7 @@ class DiscoverModel extends ChangeNotifier {
       'sort': sort.name,
       'ratings': [for (final r in ratings) r.name],
       'languages': [for (final l in languages) l.name],
+      'minChapters': minChapters,
     });
     notifyListeners();
   }
@@ -722,5 +832,6 @@ class DiscoverModel extends ChangeNotifier {
     if (r.isNotEmpty) ratings = r;
     final l = {for (final v in (f['languages'] as List? ?? [])) ?OriginalLanguage.parse('$v')};
     if (l.isNotEmpty) languages = l;
+    minChapters = (f['minChapters'] as num?)?.toInt() ?? 0;
   }
 }
