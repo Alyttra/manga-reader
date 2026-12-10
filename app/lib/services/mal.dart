@@ -21,6 +21,7 @@ class RatedManga {
     this.type,
     this.contentRating,
     this.genreNames = const [],
+    this.members,
   });
   final int malId;
   final String title;
@@ -31,6 +32,9 @@ class RatedManga {
   final String? type;
   final ContentRating? contentRating;
   final List<String> genreNames;
+
+  /// How many people have it on their list: a measure of how famous it is.
+  final int? members;
 }
 
 class MyAnimeList {
@@ -58,11 +62,12 @@ class MyAnimeList {
     required List<String> exclude,
     required int page,
     required bool sfw,
+    String minScore = '1',
   }) async {
     final q = <(String, String)>[
       ('order_by', 'score'),
       ('sort', 'desc'),
-      ('min_score', '1'),
+      ('min_score', minScore),
       ('page', '$page'),
       ('limit', '25'),
       if (include.isNotEmpty) ('genres', include.join(',')),
@@ -175,6 +180,7 @@ class MyAnimeList {
       type: m['type'] as String?,
       contentRating: level,
       genreNames: [...levelNames, ..._names(m['demographics'])],
+      members: (m['members'] as num?)?.toInt(),
     );
   }
 
