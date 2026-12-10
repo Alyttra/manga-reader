@@ -47,6 +47,8 @@ class Taste {
   };
 
   static const recentDays = 60;
+  static const famousFloor = 30000;
+  static const famePenalty = 0.6;
 
   static Taste of(Iterable<Series> all, {DateTime? now}) {
     final t = now ?? DateTime.now();
@@ -93,7 +95,7 @@ class Taste {
   String nameOf(String key) => names[key] ?? key;
 
   /// How well a title fits: matching tag weights (spread over how many tags it has), plus a
-  /// little for a good MyAnimeList score.
+  /// little for a good MyAnimeList score, minus a penalty for being very famous.
   Pick rank(RatedManga m) {
     final keys = {for (final g in m.genreNames) TagMerger.key(g)}..removeWhere((k) => k.isEmpty || ignored.contains(k));
     var match = 0.0;
@@ -103,7 +105,10 @@ class Taste {
     if (keys.isNotEmpty) match /= sqrt(keys.length);
     final quality = ((m.score ?? 6.5) - 6.5).clamp(-2.0, 3.0);
     final because = keys.where((k) => (weights[k] ?? 0) > 0).toList()..sort((a, b) => weights[b]!.compareTo(weights[a]!));
-    return Pick(m, match + 0.3 * quality, [for (final k in because.take(3)) nameOf(k)]);
+    // Famous titles are ones you've likely seen already, so they lose ground: nothing under
+    // 30k readers, then 0.6 off per tenfold increase above that (so 300k readers costs 0.6).
+    final fame = m.members == null ? 0.0 : (log(m.members! / famousFloor) / ln10).clamp(0.0, 2.0);
+    return Pick(m, match + 0.3 * quality - famePenalty * fame, [for (final k in because.take(3)) nameOf(k)]);
   }
 }
 
@@ -132,6 +137,7 @@ Map<String, dynamic> ratedToJson(RatedManga m) => {
   if (m.score != null) 's': m.score,
   if (m.type != null) 'y': m.type,
   if (m.contentRating != null) 'r': m.contentRating!.name,
+  if (m.members != null) 'm': m.members,
   'g': m.genreNames,
 };
 
@@ -145,6 +151,7 @@ RatedManga ratedFromJson(Map j) => RatedManga(
   type: j['y'] as String?,
   contentRating: ContentRating.parse(j['r'] as String?),
   genreNames: [for (final g in (j['g'] as List? ?? [])) '$g'],
+  members: (j['m'] as num?)?.toInt(),
 );
 
 /// Fetches and keeps the "For you" lists. Results are cached for 12 hours so opening the page
@@ -153,7 +160,7 @@ class Recommendations extends ChangeNotifier {
   Recommendations._();
   static final instance = Recommendations._();
 
-  static const _cacheKey = 'recs.v1';
+  static const _cacheKey = 'recs.v2';
   static const maxAge = Duration(hours: 12);
 
   List<RatedManga> _pool = [];
@@ -236,23 +243,27 @@ class Recommendations extends ChangeNotifier {
           ? DiscoverModel.instance.malGenres
           : (await DiscoverModel.fetchMalGenres() ?? const <SourceTag>[]);
       final idOf = {for (final g in genres) g.key: g.value};
-      final liked = [for (final k in t.liked) ?idOf[k]].take(3).toList();
+      final liked = [for (final k in t.liked) ?idOf[k]].take(5).toList();
       final disliked = [for (final k in t.disliked) ?idOf[k]].where((id) => !liked.contains(id)).take(3).toList();
       final sfw = !store.settings.allowedRatings.contains(ContentRating.erotica) &&
           !store.settings.allowedRatings.contains(ContentRating.pornographic);
 
-      // Each top genre on its own, then the top two together for closer matches.
-      final queries = [
-        for (final g in liked) [g],
-        if (liked.length >= 2) liked.take(2).toList(),
+      // Page 1 of "best rated" is the all-time famous list, so look deeper, at a different spot
+      // each refresh. Single genres first, then pairs (pairs are narrower, so they start nearer
+      // the top). The score floor keeps it good; the fame penalty in rank() does the rest.
+      final rng = Random();
+      final queries = <(List<String>, int)>[
+        for (final g in liked.take(4)) ([g], 3 + rng.nextInt(6)),
+        if (liked.length >= 2) (liked.take(2).toList(), 2 + rng.nextInt(3)),
+        if (liked.length >= 3) ([liked[0], liked[2]], 1 + rng.nextInt(3)),
       ];
-      for (final q in queries) {
+      for (final (q, page) in queries) {
         requests++;
         try {
           await JikanPacer.slot();
           final (items, _) = await withTimeout(
             15,
-            () => MyAnimeList.topRated(include: q, exclude: disliked, page: 1, sfw: sfw),
+            () => MyAnimeList.topRated(include: q, exclude: disliked, page: page, sfw: sfw, minScore: '7'),
           );
           for (final m in items) {
             pool[m.malId] = m;

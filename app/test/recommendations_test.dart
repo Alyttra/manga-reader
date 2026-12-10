@@ -13,8 +13,8 @@ Series _s(String title, ReadStatus? status, List<String> genres, {int? malId, bo
   return s;
 }
 
-RatedManga _m(int id, String title, List<String> genres, {double? score}) =>
-    RatedManga(malId: id, title: title, allTitles: [title], genreNames: genres, score: score);
+RatedManga _m(int id, String title, List<String> genres, {double? score, int? members}) =>
+    RatedManga(malId: id, title: title, allTitles: [title], genreNames: genres, score: score, members: members);
 
 void main() {
   final old = DateTime(2020);
@@ -64,6 +64,15 @@ void main() {
     expect(f.has(_m(121496, 'Something else', [])), isTrue);
     expect(f.has(_m(5, 'solo-leveling!', [])), isTrue);
     expect(f.has(_m(6, 'Not Saved', [])), isFalse);
+  });
+
+  test('ranking: a famous title loses to an equally good obscure one', () {
+    final t = Taste.of([_s('A', ReadStatus.completed, ['Action'])..lastRead = old], now: DateTime(2026));
+    final famous = t.rank(_m(1, 'Famous', ['Action'], score: 8.5, members: 900000));
+    final hidden = t.rank(_m(2, 'Hidden', ['Action'], score: 8.2, members: 15000));
+    expect(hidden.score, greaterThan(famous.score));
+    // Unknown reader counts aren't penalised.
+    expect(t.rank(_m(3, 'Unknown', ['Action'], score: 8.2)).score, closeTo(hidden.score, 1e-9));
   });
 
   test('cached picks round-trip', () {
