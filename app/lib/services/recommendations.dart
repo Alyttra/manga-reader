@@ -252,7 +252,7 @@ class Recommendations extends ChangeNotifier {
       // each refresh. Single genres first, then pairs (pairs are narrower, so they start nearer
       // the top). The score floor keeps it good; the fame penalty in rank() does the rest.
       final rng = Random();
-      final queries = <(List<int>, int)>[
+      final queries = <(List<String>, int)>[
         for (final g in liked.take(4)) ([g], 3 + rng.nextInt(6)),
         if (liked.length >= 2) (liked.take(2).toList(), 2 + rng.nextInt(3)),
         if (liked.length >= 3) ([liked[0], liked[2]], 1 + rng.nextInt(3)),
