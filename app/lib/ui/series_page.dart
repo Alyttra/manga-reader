@@ -278,7 +278,18 @@ class _SeriesPageState extends State<SeriesPage> {
                             ),
                         ],
                       ),
-                    if (s.status != null) Text(s.status!, style: TextStyle(fontSize: 12, color: cs.outline)),
+                    if (s.publication != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.circle, size: 10, color: _pubColor(s.publication!)),
+                            const SizedBox(width: 6),
+                            Text(s.publication!.label, style: TextStyle(fontSize: 12, color: cs.outline)),
+                          ],
+                        ),
+                      ),
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
@@ -801,6 +812,13 @@ class _SeriesPageState extends State<SeriesPage> {
     }
   }
 
+  static Color _pubColor(PublicationStatus p) => switch (p) {
+    PublicationStatus.inProgress => Colors.blue,
+    PublicationStatus.hiatus => Colors.orange,
+    PublicationStatus.completed => Colors.green,
+    PublicationStatus.cancelled => Colors.red,
+  };
+
   Widget _notes(Series s) {
     final cs = Theme.of(context).colorScheme;
     final has = (s.notes ?? '').isNotEmpty;
@@ -819,7 +837,7 @@ class _SeriesPageState extends State<SeriesPage> {
             Expanded(
               child: has
                   ? Text(s.notes!)
-                  : Text('Add a note (e.g. which volume cover is this one?)', style: TextStyle(color: cs.outline)),
+                  : Text('Add a note', style: TextStyle(color: cs.outline)),
             ),
             Icon(Icons.edit_outlined, size: 16, color: cs.outline),
           ],
@@ -840,7 +858,6 @@ class _SeriesPageState extends State<SeriesPage> {
           minLines: 3,
           maxLines: 8,
           textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(hintText: 'Anything to help you remember this title'),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
