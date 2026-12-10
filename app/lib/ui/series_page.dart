@@ -555,7 +555,9 @@ class _SeriesPageState extends State<SeriesPage> {
   Widget _chapterRow(Series s, MergedChapter ch, int index, List<MergedChapter> all) {
     final cs = Theme.of(context).colorScheme;
     final read = s.isRead(ch);
-    final date = ch.chosen.date;
+    // The chosen copy's date, else the earliest any site gives for this chapter.
+    final dates = [for (final o in ch.options) ?o.date]..sort();
+    final date = ch.chosen.date ?? dates.firstOrNull;
     return ListTile(
       title: Text(
         ch.displayTitle,
@@ -572,11 +574,11 @@ class _SeriesPageState extends State<SeriesPage> {
               message: 'Might be a duplicate or misnumbered. Long-press for details.',
               child: Icon(Icons.help_outline, size: 16, color: cs.tertiary),
             ),
+          if (date != null) Text(_dateLabel(date), style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
           SourceBadge(ch.chosen.source),
           if (ch.sources.length > 1) Text('+${ch.sources.length - 1}', style: const TextStyle(fontSize: 11)),
           if (ch.chosen.parts != null) Text('${ch.chosen.parts!.length} parts', style: const TextStyle(fontSize: 12)),
           if (ch.chosen.group != null) Text(ch.chosen.group!, style: const TextStyle(fontSize: 12)),
-          if (date != null) Text('${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}', style: const TextStyle(fontSize: 12)),
           if (ch.matchesKey(s.lastChapterKey) && s.lastPageIndex > 0)
             Text('Page ${s.lastPageIndex + 1}', style: TextStyle(fontSize: 12, color: cs.primary)),
         ],
@@ -586,6 +588,10 @@ class _SeriesPageState extends State<SeriesPage> {
       onLongPress: () => _chapterMenu(s, ch, index, all),
     );
   }
+
+  static const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  static String _dateLabel(DateTime d) => '${_months[d.month - 1]} ${d.day}, ${d.year}';
 
   /// The sharpest checked copy from this site, for the Sources card.
   CopyQuality? _bestSize(Series s, SourceID source) {
