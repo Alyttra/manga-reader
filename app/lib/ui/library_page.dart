@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/kv.dart';
@@ -64,6 +65,7 @@ class _LibraryPageState extends State<LibraryPage> {
     final f = _filter.toLowerCase();
     final items = store.sorted(
       store.library.where((s) {
+        if (store.isHiddenMature(s)) return false;
         if (shelves.isNotEmpty && !shelves.any((sh) => _onShelf(s, sh))) return false;
         if (_include.isNotEmpty || _exclude.isNotEmpty) {
           final keys = s.genreKeys;
@@ -90,6 +92,13 @@ class _LibraryPageState extends State<LibraryPage> {
     final shelf = shelves.first;
     if (shelf.startsWith('status:')) return ReadStatus.parse(shelf.substring(7))?.label ?? 'Library';
     return store.folders.where((f) => 'folder:${f.id}' == shelf).firstOrNull?.name ?? 'Library';
+  }
+
+  /// Hidden gesture: a swipe in from the left edge toggles Mature and R18 titles. No visual cue, just a light tap.
+  void _toggleMature() {
+    store.settings.hideMature = !store.settings.hideMature;
+    HapticFeedback.lightImpact();
+    store.settingsChanged();
   }
 
   void _openSeries(String id, {bool cont = false}) =>
@@ -145,7 +154,8 @@ class _LibraryPageState extends State<LibraryPage> {
               ),
             ],
           ),
-          body: RefreshIndicator(
+          body: Stack(children: [
+           RefreshIndicator(
             onRefresh: () => updater.check(),
             child: CustomScrollView(
               slivers: [
@@ -201,7 +211,17 @@ class _LibraryPageState extends State<LibraryPage> {
                 ),
               ],
             ),
-          ),
+           ),
+           Positioned(
+             left: 0, top: 0, bottom: 0, width: 24,
+             child: GestureDetector(
+               behavior: HitTestBehavior.translucent,
+               onHorizontalDragEnd: (d) {
+                 if ((d.primaryVelocity ?? 0) > 300) _toggleMature();
+               },
+             ),
+           ),
+          ]),
         );
       },
     );

@@ -34,6 +34,7 @@ A quick tour of what the app does, with the parts that are different from other 
 - Tap a title's cover to **choose and freeze** a different one (MangaDex volume covers included). A frozen cover stays even if a site changes it; tap it again to unfreeze.
 - Mark each title **Reading**, **Completed**, **Planning to Read** or **Dropped**, and sort titles into your own **folders** (long-press a folder to manage it). Long-press a card for more options.
 - The Library lists **Reading**, **Completed**, **Planning to Read** and **Dropped** in that order, with titles that still have unread chapters first in each. Tap any status or folder chip to turn it on or off, so you can view several at once; with none on, everything shows.
+- **Privacy swipe**: on the Library tab, swipe in from the very left edge to the right to hide all Mature and R18 titles in the Library (Updates and Discover are unaffected). Swipe again to bring them back. There is no on-screen toggle, just a light haptic tap, The state is never remembered: the app always starts with them hidden.
 - Use the genre filter to narrow what you've saved.
 - The **Updates** tab only watches titles marked **Reading**. Pull to check for new chapters, and use **Mark all as seen** to clear the list.
 - **History** (clock icon) shows what you read recently.

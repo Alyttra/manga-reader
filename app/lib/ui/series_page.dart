@@ -75,6 +75,7 @@ class _SeriesPageState extends State<SeriesPage> {
       store.applyImport(widget.seriesId, _chapters);
       _maybeAutoContinue();
     }
+    if (!mounted) return;
     await _load();
   }
 

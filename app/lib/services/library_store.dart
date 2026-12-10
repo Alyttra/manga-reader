@@ -19,6 +19,9 @@ class AppSettings {
   bool showSuggestive = true;
   bool showErotica = false;
   bool showPornographic = false;
+
+  /// Discreet privacy switch (left-edge swipe on Library): hides Mature and R18 titles in the Library only. Never saved: every launch starts hidden (the safer view).
+  bool hideMature = true;
   bool dataSaver = false;
 
   /// Swipe direction for every paged title. Shared, not per title, because it gets changed often.
@@ -629,6 +632,13 @@ class LibraryStore extends ChangeNotifier {
   void clearUpdates() {
     updates.clear();
     changed();
+  }
+
+  /// True when the privacy switch is on and this title is rated Mature or R18 (unrated titles stay visible).
+  bool isHiddenMature(Series s) {
+    if (!settings.hideMature) return false;
+    final r = ContentRating.of(s.links);
+    return r == ContentRating.erotica || r == ContentRating.pornographic;
   }
 
   void settingsChanged() {
