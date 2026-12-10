@@ -707,9 +707,34 @@ class DiscoverModel extends ChangeNotifier {
   }
 
   /// Finds a MyAnimeList title on the enabled sites; returns its merged links, if any site has it.
+  /// Entries from recommendation lists carry only one title, so the full record (English, Japanese
+  /// and synonym titles) is fetched first, then each name is searched like a manual search would.
   Future<List<SourceManga>?> findOnSources(RatedManga m) async {
-    final queries = [m.title, if (m.englishTitle != null && m.englishTitle != m.title) m.englishTitle!];
-    for (final q in queries) {
+    var titles = <String>[m.title, ?m.englishTitle, ...m.allTitles];
+    if (m.allTitles.length <= 1) {
+      try {
+        final full = await withTimeout(15, () => MyAnimeList.manga(m.malId));
+        titles = [...titles, full.title, ?full.englishTitle, ...full.allTitles];
+      } catch (_) {}
+    }
+    final seen = <String>{};
+    final names = <String>[];
+    void addName(String t) {
+      final n = t.trim();
+      if (n.isNotEmpty && seen.add(TitleMatcher.normalize(n))) names.add(n);
+    }
+
+    for (final t in titles) {
+      addName(t);
+    }
+    // "Series: Subtitle" is often listed by sites as just the subtitle.
+    for (final t in titles.toList()) {
+      final i = t.indexOf(':');
+      if (i > 0 && t.length - i > 6) addName(t.substring(i + 1));
+    }
+    final wanted = TitleMatcher.keys(titles);
+    SearchResult? loose;
+    for (final q in names.take(6)) {
       final found = <SearchResult>[];
       final results = await Future.wait(_sources.map((id) => ChapterService.searchOne(id, q)));
       for (final r in results) {
@@ -717,10 +742,15 @@ class DiscoverModel extends ChangeNotifier {
           ChapterService.add(x, found);
         }
       }
-      final hit = found.where((r) => TitleMatcher.matches(r.allTitles, m.allTitles)).firstOrNull;
+      final hit = found.where((r) => TitleMatcher.matches(r.allTitles, titles)).firstOrNull;
       if (hit != null) return hit.links;
+      // Fallback: one name contains the other ("Umamusume: Cinderella Gray" vs "Cinderella Gray").
+      loose ??= found.where((r) {
+        final k = TitleMatcher.keys(r.allTitles);
+        return k.any((a) => wanted.any((b) => (a.length >= 10 && b.contains(a)) || (b.length >= 10 && a.contains(b))));
+      }).firstOrNull;
     }
-    return null;
+    return loose?.links;
   }
 
   // ---- Presets ----
