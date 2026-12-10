@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import '../core/kv.dart';
 import '../models/models.dart';
 import '../services/chapter_service.dart';
-import '../services/discover_model.dart';
 import '../services/library_jobs.dart';
 import '../services/library_store.dart';
 import '../services/tags.dart';
@@ -100,7 +99,6 @@ class _LibraryPageState extends State<LibraryPage> {
     store.settings.hideMature = !store.settings.hideMature;
     HapticFeedback.lightImpact();
     store.settingsChanged();
-    DiscoverModel.instance.reload(store.settings.enabledOrder, store.settings.allowedRatings);
   }
 
   void _openSeries(String id, {bool cont = false}) =>

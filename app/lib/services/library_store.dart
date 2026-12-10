@@ -20,7 +20,7 @@ class AppSettings {
   bool showErotica = false;
   bool showPornographic = false;
 
-  /// Discreet privacy switch (left-edge swipe on Library): hides Mature and R18 titles everywhere. Never saved: every launch starts hidden (the safer view).
+  /// Discreet privacy switch (left-edge swipe on Library): hides Mature and R18 titles in the Library only. Never saved: every launch starts hidden (the safer view).
   bool hideMature = true;
   bool dataSaver = false;
 
@@ -99,8 +99,8 @@ class AppSettings {
   Set<ContentRating> get allowedRatings => {
     ContentRating.safe,
     if (showSuggestive) ContentRating.suggestive,
-    if (showErotica && !hideMature) ContentRating.erotica,
-    if (showPornographic && !hideMature) ContentRating.pornographic,
+    if (showErotica) ContentRating.erotica,
+    if (showPornographic) ContentRating.pornographic,
   };
 
   Map<String, dynamic> toJson() => {
