@@ -147,6 +147,9 @@ class _SeriesPageState extends State<SeriesPage> {
       // Not a MaterialPageRoute: on iOS that adds a swipe-from-the-left-edge "back" gesture,
       // which clashes with turning pages. The reader closes with its back button only.
       PageRouteBuilder(
+        // Opaque: once the fade ends, the pages underneath (Discover, series) stop being drawn
+        // and rebuilt behind the reader, so their background work can't cost reader frames.
+        opaque: true,
         pageBuilder: (_, _, _) => ReaderPage(seriesId: widget.seriesId, chapters: _chapters, start: index, startPage: page),
         transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child),
         transitionDuration: const Duration(milliseconds: 180),

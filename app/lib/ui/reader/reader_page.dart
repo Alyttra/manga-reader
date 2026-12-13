@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/http.dart';
+import '../../core/image_store.dart';
 import '../../core/net_image.dart';
 import '../../models/models.dart';
 import '../../services/chapter_service.dart';
@@ -127,13 +128,29 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void initState() {
     super.initState();
+    _claimResources();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _scroll.addListener(_onStripScroll);
     _loadStart();
   }
 
+  /// The reader takes the image cache and the download slots for itself: decoded covers are
+  /// let go and cover prefetching stops until the reader closes.
+  void _claimResources() {
+    ImageStore.instance.readers++;
+    final cache = PaintingBinding.instance.imageCache;
+    cache.clear();
+    cache.clearLiveImages();
+  }
+
   @override
   void dispose() {
+    // Hand back a clean cache once the last reader closes; covers decode again from disk,
+    // off the UI thread. (Switching chapter opens a new reader before the old one closes.)
+    if (--ImageStore.instance.readers <= 0) {
+      ImageStore.instance.readers = 0;
+      PaintingBinding.instance.imageCache.clear();
+    }
     _commit();
     HistoryStore.instance.close();
     _commitTimer?.cancel();
@@ -506,6 +523,7 @@ class _ReaderPageState extends State<ReaderPage> {
     _commit();
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
+        opaque: true,
         pageBuilder: (_, _, _) => ReaderPage(seriesId: widget.seriesId, chapters: _chapters, start: chapter, startPage: page),
         transitionDuration: Duration.zero,
       ),
