@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/image_store.dart';
 
 import '../../core/net_image.dart';
+import '../../services/library_store.dart';
+import 'page_enhance.dart';
 
 /// Remembers each page's shape (height / width) so a page keeps its size when it scrolls
 /// away and back, and nothing above you jumps.
@@ -180,6 +182,8 @@ class _PageImageState extends State<PageImage> {
   Widget build(BuildContext context) {
     final aspect = PageShapes.of(widget.url, widget.fallbackAspect);
     final info = _info;
+    final filter = LibraryStore.instance.settings.enhanceFaded ? PageEnhance.filterFor(widget.url) : null;
+    Widget tint(Widget image) => filter == null ? image : ColorFiltered(colorFilter: filter, child: image);
     if (info == null) {
       return LayoutBuilder(
         builder: (context, c) {
@@ -213,10 +217,10 @@ class _PageImageState extends State<PageImage> {
     if (widget.fit == BoxFit.fitWidth) {
       return _SnappedHeight(
         aspect: aspect,
-        child: RawImage(image: info.image, fit: BoxFit.fill, filterQuality: FilterQuality.medium),
+        child: tint(RawImage(image: info.image, fit: BoxFit.fill, filterQuality: FilterQuality.medium)),
       );
     }
-    return RawImage(image: info.image, fit: widget.fit, filterQuality: FilterQuality.medium);
+    return tint(RawImage(image: info.image, fit: widget.fit, filterQuality: FilterQuality.medium));
   }
 }
 

@@ -15,6 +15,7 @@ import '../../services/library_store.dart';
 import '../../services/source_quality.dart';
 import '../../sources/source.dart';
 import '../widgets.dart';
+import 'page_enhance.dart';
 import 'page_image.dart';
 
 /// Bouncing physics that makes a finger drag travel [sensitivity] times as far.
@@ -172,6 +173,12 @@ class _ReaderPageState extends State<ReaderPage> {
       pages = p;
     } else {
       _loadedFrom.remove(c);
+    }
+    if (store.settings.enhanceFaded) {
+      // One decision for the whole chapter, from a few sampled pages. The pages are fetched
+      // anyway; if it takes long the pages open as they are and are restored when it is done.
+      final done = PageEnhance.analyze(pages);
+      await done.timeout(const Duration(seconds: 2), onTimeout: () {});
     }
     return [for (var i = 0; i < pages.length; i++) _Item.page(c, pages[i], i, pages.length)];
   }

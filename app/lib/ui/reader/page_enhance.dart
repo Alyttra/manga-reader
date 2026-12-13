@@ -1,0 +1,157 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/painting.dart';
+
+import '../../core/net_image.dart';
+import '../../models/models.dart';
+
+/// Brightness statistics of one small sampled page.
+class PageStats {
+  const PageStats({required this.black, required this.white, required this.saturation});
+
+  /// Dark end of the page's tones (0.5th percentile of brightness, 0..255).
+  final double black;
+
+  /// Light end (99th percentile of brightness, 0..255). For a manga page this is the paper.
+  final double white;
+
+  /// Mean colourfulness, 0 for pure grayscale, up to 1.
+  final double saturation;
+
+  /// Reads a tiny RGBA thumbnail (a few thousand pixels, so this takes well under a millisecond).
+  static PageStats? fromRgba(Uint8List rgba) {
+    final n = rgba.length ~/ 4;
+    if (n < 64) return null;
+    final hist = List<int>.filled(256, 0);
+    var sat = 0.0;
+    var counted = 0;
+    for (var i = 0; i < n; i++) {
+      final r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
+      final lum = (0.299 * r + 0.587 * g + 0.114 * b).round();
+      hist[lum]++;
+      final mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      final mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      if (mx > 24) {
+        sat += (mx - mn) / mx;
+        counted++;
+      }
+    }
+    double pct(double p) {
+      final target = n * p;
+      var acc = 0;
+      for (var v = 0; v < 256; v++) {
+        acc += hist[v];
+        if (acc >= target) return v.toDouble();
+      }
+      return 255;
+    }
+
+    return PageStats(black: pct(0.005), white: pct(0.99), saturation: counted == 0 ? 0 : sat / counted);
+  }
+}
+
+/// How to restore one chapter: a levels stretch (and a touch of saturation for colour).
+/// Decided once for the whole chapter, then applied as a GPU colour matrix: no pixels are
+/// touched on the CPU and nothing is re-decoded.
+class ChapterLevels {
+  const ChapterLevels({required this.black, required this.white, required this.saturation});
+
+  final double black;
+  final double white;
+  final double saturation;
+
+  /// Median of the sampled pages (robust against a blank page or a dark splash page), or
+  /// null when the chapter already looks fine and should be left untouched.
+  static ChapterLevels? decide(List<PageStats> samples) {
+    if (samples.isEmpty) return null;
+    double median(List<double> v) {
+      final s = List<double>.from(v)..sort();
+      return s[s.length ~/ 2];
+    }
+
+    final black = median([for (final s in samples) s.black]);
+    final white = median([for (final s in samples) s.white]);
+    final sat = median([for (final s in samples) s.saturation]);
+    final faded = white < 238 || black > 40 || (white - black) < 200;
+    if (!faded) return null;
+    // Keep it subtle: never stretch from a black point above 70 or a white point below 170
+    // (that would be a genuinely dark or grey page, not a faded one).
+    final b = black.clamp(0.0, 70.0);
+    final w = white.clamp(170.0, 255.0);
+    if (w - b < 40) return null;
+    return ChapterLevels(black: b, white: w, saturation: sat > 0.15 ? 1.15 : 1.0);
+  }
+
+  /// 4x5 colour matrix: out = saturation(levels(in)).
+  List<double> get matrix {
+    final s = 255.0 / (white - black);
+    final o = -black * s;
+    const lr = 0.2126, lg = 0.7152, lb = 0.0722;
+    final a = saturation;
+    final r = [lr * (1 - a) + a, lg * (1 - a), lb * (1 - a)];
+    final g = [lr * (1 - a), lg * (1 - a) + a, lb * (1 - a)];
+    final b = [lr * (1 - a), lg * (1 - a), lb * (1 - a) + a];
+    return [
+      r[0] * s, r[1] * s, r[2] * s, 0, o, //
+      g[0] * s, g[1] * s, g[2] * s, 0, o,
+      b[0] * s, b[1] * s, b[2] * s, 0, o,
+      0, 0, 0, 1, 0,
+    ];
+  }
+
+  ColorFilter get filter => ColorFilter.matrix(matrix);
+}
+
+/// Per-chapter restoration of faded scans. A chapter is either all faded or not, so a few
+/// sampled pages decide for the whole chapter.
+class PageEnhance {
+  static final Map<String, ColorFilter?> _byUrl = {};
+  static final Map<String, Future<void>> _running = {};
+
+  /// Filter for this page's chapter, or null (not analysed yet, or no restoration needed).
+  static ColorFilter? filterFor(String url) => _byUrl[url];
+
+  /// Samples up to 3 pages spread across the chapter and records one decision for all of
+  /// its pages. Thumbnails are decoded by the engine at ~96 px wide, so this is cheap.
+  static Future<void> analyze(List<PageRef> pages) {
+    if (pages.isEmpty) return Future.value();
+    return _running.putIfAbsent(pages.first.url, () => _analyze(pages));
+  }
+
+  static Future<void> _analyze(List<PageRef> pages) async {
+    final picks = <int>{pages.length ~/ 4, pages.length ~/ 2, pages.length * 3 ~/ 4}.toList();
+    final stats = await Future.wait([for (final i in picks) _stats(pages[i])]);
+    final levels = ChapterLevels.decide([for (final s in stats) ?s]);
+    final f = levels?.filter;
+    for (final p in pages) {
+      _byUrl[p.url] = f;
+    }
+  }
+
+  static Future<PageStats?> _stats(PageRef p) async {
+    final c = Completer<PageStats?>();
+    final stream = NetImage.sized(p.url, headers: p.headers, width: 96).resolve(ImageConfiguration.empty);
+    late ImageStreamListener l;
+    l = ImageStreamListener(
+      (info, _) async {
+        stream.removeListener(l);
+        try {
+          final data = await info.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+          c.complete(data == null ? null : PageStats.fromRgba(data.buffer.asUint8List()));
+        } catch (_) {
+          c.complete(null);
+        } finally {
+          info.dispose();
+        }
+      },
+      onError: (_, _) {
+        stream.removeListener(l);
+        c.complete(null);
+      },
+    );
+    stream.addListener(l);
+    return c.future;
+  }
+}
