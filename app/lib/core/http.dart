@@ -15,7 +15,7 @@ class HttpStatusError implements Exception {
   @override
   String toString() {
     if (Http.isPaced(host)) {
-      if (status == 429 || status == 503) return '$host is busy or limiting requests (HTTP $status). Wait a minute and try again; no unlock needed.';
+      if (status == 429 || status == 503) return '$host is busy or limiting requests (HTTP $status). Wait a minute and try again.';
       return '$host answered HTTP $status.';
     }
     if (status == 403 || status == 503) return '$host blocked the app (HTTP $status). Try ⋯ then Unlock in Settings › Sources.';
@@ -67,7 +67,7 @@ class Http {
   static final http.Client _client = http.Client();
 
   /// API hosts with strict rate limits: requests are spaced out and 429/503 are retried.
-  static const _pacedHosts = {'api.mangadex.org': Duration(milliseconds: 250)};
+  static const _pacedHosts = {'api.mangadex.org': Duration(milliseconds: 500)};
   static final Map<String, DateTime> _nextSlot = {};
   static bool isPaced(String host) => _pacedHosts.containsKey(host);
 
