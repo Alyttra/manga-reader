@@ -113,7 +113,7 @@ class PageEnhance {
   /// Filter for this page's chapter, or null (not analysed yet, or no restoration needed).
   static ColorFilter? filterFor(String url) => _byUrl[url];
 
-  /// Samples up to 5 pages spread across the chapter and records one decision for all of
+  /// Samples up to 3 pages spread across the chapter and records one decision for all of
   /// its pages. Thumbnails are decoded by the engine at ~96 px wide, so this is cheap.
   static Future<void> analyze(List<PageRef> pages) {
     if (pages.isEmpty) return Future.value();
@@ -121,7 +121,7 @@ class PageEnhance {
   }
 
   static Future<void> _analyze(List<PageRef> pages) async {
-    final picks = <int>{0, pages.length ~/ 4, pages.length ~/ 2, pages.length * 3 ~/ 4, pages.length - 1}.toList();
+    final picks = <int>{pages.length ~/ 4, pages.length ~/ 2, pages.length * 3 ~/ 4}.toList();
     final stats = await Future.wait([for (final i in picks) _stats(pages[i])]);
     final levels = ChapterLevels.decide([for (final s in stats) ?s]);
     final f = levels?.filter;
