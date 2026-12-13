@@ -506,6 +506,7 @@ class _ReaderPageState extends State<ReaderPage> {
     _commit();
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
+        opaque: true,
         pageBuilder: (_, _, _) => ReaderPage(seriesId: widget.seriesId, chapters: _chapters, start: chapter, startPage: page),
         transitionDuration: Duration.zero,
       ),
