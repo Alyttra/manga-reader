@@ -87,8 +87,14 @@ class ImageStore {
     });
   }
 
-  /// Starts downloading without waiting (used for preloading).
+  /// True while the reader is open: it gets every download slot and the whole image cache,
+  /// so background cover prefetching is switched off.
+  int readers = 0;
+  bool get readerOpen => readers > 0;
+
+  /// Starts downloading without waiting (cover prefetching; does nothing while reading).
   void prefetch(String url, {Map<String, String>? headers}) {
+    if (readerOpen) return;
     file(url, headers: headers).ignore();
   }
 
