@@ -183,6 +183,7 @@ class _PageImageState extends State<PageImage> {
     final aspect = PageShapes.of(widget.url, widget.fallbackAspect);
     final info = _info;
     final filter = LibraryStore.instance.settings.enhanceFaded ? PageEnhance.filterFor(widget.url) : null;
+    Widget tint(Widget image) => filter == null ? image : ColorFiltered(colorFilter: filter, child: image);
     if (info == null) {
       return LayoutBuilder(
         builder: (context, c) {
@@ -216,10 +217,10 @@ class _PageImageState extends State<PageImage> {
     if (widget.fit == BoxFit.fitWidth) {
       return _SnappedHeight(
         aspect: aspect,
-        child: RawImage(image: info.image, fit: BoxFit.fill, filterQuality: FilterQuality.medium, colorFilter: filter),
+        child: tint(RawImage(image: info.image, fit: BoxFit.fill, filterQuality: FilterQuality.medium)),
       );
     }
-    return RawImage(image: info.image, fit: widget.fit, filterQuality: FilterQuality.medium, colorFilter: filter);
+    return tint(RawImage(image: info.image, fit: widget.fit, filterQuality: FilterQuality.medium));
   }
 }
 
