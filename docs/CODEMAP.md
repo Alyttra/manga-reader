@@ -23,7 +23,7 @@ Mio Manga is a manga reader for iPad (SideStore sideload) and Android (Obtainium
 | Source quality ranking | `services/source_quality.dart` | `SourceQuality`, `CopyQuality` (samples a page: resolution, bytes per pixel, speed) |
 | Settings | `ui/settings_page.dart` (also `SourcesPage`, `SiteBrowserPage`), `AppSettings` in `library_store.dart` | `SettingsPage`, `SourcesPage` |
 | Tester feedback | `services/feedback.dart`, `ui/settings/feedback_page.dart`, `firebase/firestore.rules` (`feedback` collection, create-only) | `FeedbackService`, `FeedbackPage` |
-| Shared UI | `ui/widgets.dart` | `SeriesCard`, `CoverImage`, `SourceBadge`, `LevelBadge`, `MalScoreBadge`, `TriChip`, `kGridDelegate` |
+| Shared UI | `ui/widgets.dart` | `SeriesCard`, `CoverImage` (loads only after 120 ms mounted, so fast scrolls do not queue covers), `SourceBadge`, `LevelBadge`, `MalScoreBadge`, `TriChip`, `kGridDelegate` |
 | App shell | `main.dart` | `MioApp`, `RootPage` (tabs, service wiring) |
 | Models | `models/models.dart` | `SourceManga`, `SourceChapter`, `ChapterKey`, `PageRef`, enums `ReadingLayout`, `PageDirection`, `LibrarySort`, `UpdatesGroup` |
 | Build / release | `.github/workflows/flutter.yml`, `app/pubspec.yaml`, `app/android/`, `app/ios/` | see below |

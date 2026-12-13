@@ -19,34 +19,72 @@ Map<String, String> coverHeaders(SourceID? source) =>
     source == null ? const {} : (SourceRegistry.source(source)?.imageHeaders ?? const {});
 
 /// A cover at full sharpness for its on-screen size, 2:3.
-class CoverImage extends StatelessWidget {
+class CoverImage extends StatefulWidget {
   const CoverImage({super.key, required this.url, this.source, this.radius = 8});
   final String? url;
   final SourceID? source;
   final double radius;
 
   @override
+  State<CoverImage> createState() => _CoverImageState();
+}
+
+class _CoverImageState extends State<CoverImage> {
+  /// Covers that already drew once this session (decoded copy is probably still in memory).
+  static final _seen = <String>{};
+  Timer? _wait;
+  bool _go = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // A fast scroll flings past hundreds of covers. Start loading only once a card has stayed
+    // mounted a moment, so the visible covers never queue behind ones already scrolled away.
+    _wait = Timer(const Duration(milliseconds: 120), () {
+      if (mounted) setState(() => _go = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final url = widget.url;
     return AspectRatio(
       aspectRatio: 2 / 3,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
-        child: LayoutBuilder(
-          builder: (context, c) {
-            final placeholder = ColoredBox(color: cs.surfaceContainerHighest);
-            if (url == null) return placeholder;
-            final px = (c.maxWidth * MediaQuery.devicePixelRatioOf(context)).ceil();
-            return Image(
-              image: NetImage.sized(url!, headers: coverHeaders(source), width: px.clamp(64, 1200)),
-              fit: BoxFit.cover,
-              gaplessPlayback: true,
-              filterQuality: FilterQuality.medium,
-              frameBuilder: (context, child, frame, sync) => frame == null && !sync ? placeholder : child,
-              errorBuilder: (_, _, _) =>
-                  Stack(fit: StackFit.expand, children: [placeholder, Icon(Icons.image_not_supported_outlined, color: cs.outline)]),
-            );
-          },
+        borderRadius: BorderRadius.circular(widget.radius),
+        child: RepaintBoundary(
+          child: LayoutBuilder(
+            builder: (context, c) {
+              final placeholder = ColoredBox(color: cs.surfaceContainerHighest);
+              if (url == null) return placeholder;
+              final px = (c.maxWidth * MediaQuery.devicePixelRatioOf(context)).ceil();
+              final provider = NetImage.sized(url, headers: coverHeaders(widget.source), width: px.clamp(64, 1200));
+              // Already decoded in memory (scrolling back up): show at once, no waiting.
+              final cached = _CoverImageState._seen.contains(url) || url.startsWith('/') || url.startsWith('file://');
+              if (!_go && !cached) return placeholder;
+              return Image(
+                image: provider,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                filterQuality: FilterQuality.medium,
+                frameBuilder: (context, child, frame, sync) {
+                  if (frame == null && !sync) return placeholder;
+                  if (_seen.length > 600) _seen.clear();
+                  _seen.add(url);
+                  return child;
+                },
+                errorBuilder: (_, _, _) =>
+                    Stack(fit: StackFit.expand, children: [placeholder, Icon(Icons.image_not_supported_outlined, color: cs.outline)]),
+              );
+            },
+          ),
         ),
       ),
     );

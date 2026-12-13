@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:material_ui/material_ui.dart';
 
+import '../core/image_store.dart';
 import '../models/models.dart';
 import '../services/chapter_service.dart';
 import '../services/discover_model.dart';
@@ -40,11 +41,43 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _prefetch?.cancel();
     _query.dispose();
     super.dispose();
   }
 
   Timer? _debounce;
+  Timer? _prefetch;
+  final _prefetched = <String>{};
+
+  /// Once scrolling rests, quietly download covers just past the screen, a few at a time.
+  /// Only the file download runs (on a background thread); nothing is decoded or built, and any
+  /// touch or scroll stops it at once, so it can never cost a frame.
+  void _scrollActivity(ScrollNotification n) {
+    if (n is ScrollStartNotification || n is ScrollUpdateNotification) {
+      _prefetch?.cancel();
+    }
+    if (n is ScrollEndNotification) {
+      _prefetch?.cancel();
+      final m = n.metrics;
+      final items = model.visible;
+      if (items.isEmpty || m.maxScrollExtent <= 0) return;
+      var next = (m.pixels / (m.maxScrollExtent + m.viewportDimension) * items.length).floor();
+      final end = (next + 80).clamp(0, items.length);
+      _prefetch = Timer.periodic(const Duration(milliseconds: 250), (t) {
+        var sent = 0;
+        while (next < end && sent < 3) {
+          final c = items[next++].result.cover;
+          final url = c?.coverUrl;
+          if (url != null && _prefetched.add(url)) {
+            ImageStore.instance.prefetch(url, headers: coverHeaders(c?.source));
+            sent++;
+          }
+        }
+        if (next >= end) t.cancel();
+      });
+    }
+  }
 
   /// Searches shortly after the last keystroke, so results appear as you type.
   void _typed(String _) {
@@ -116,6 +149,7 @@ class _SearchPageState extends State<SearchPage> {
             onRefresh: () async => SearchPage.reload(),
             child: NotificationListener<ScrollNotification>(
               onNotification: (n) {
+                _scrollActivity(n);
                 if (n.metrics.pixels > n.metrics.maxScrollExtent - 800) model.loadMore();
                 return false;
               },
