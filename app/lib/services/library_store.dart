@@ -40,6 +40,9 @@ class AppSettings {
   bool stripSideDragRight = false;
   int preloadPages = 6;
   bool preloadNextChapter = true;
+
+  /// Restores faded scans in the reader (contrast stretch decided once per chapter).
+  bool enhanceFaded = true;
   int downloadAhead = 2;
   LibrarySort librarySort = LibrarySort.lastRead;
   UpdatesGroup updatesGroup = UpdatesGroup.day;
@@ -118,6 +121,7 @@ class AppSettings {
     'stripSideDragRight': stripSideDragRight,
     'preloadPages': preloadPages,
     'preloadNextChapter': preloadNextChapter,
+    'enhanceFaded': enhanceFaded,
     'downloadAhead': downloadAhead,
     'librarySort': librarySort.name,
     'updatesGroup': updatesGroup.name,
@@ -159,6 +163,7 @@ class AppSettings {
     s.stripSideDragRight = v<bool>('stripSideDragRight') ?? s.stripSideDragRight;
     s.preloadPages = (v<num>('preloadPages'))?.toInt() ?? s.preloadPages;
     s.preloadNextChapter = v<bool>('preloadNextChapter') ?? s.preloadNextChapter;
+    s.enhanceFaded = v<bool>('enhanceFaded') ?? s.enhanceFaded;
     s.downloadAhead = (v<num>('downloadAhead'))?.toInt() ?? s.downloadAhead;
     s.librarySort = LibrarySort.values.where((e) => e.name == v<String>('librarySort')).firstOrNull ?? s.librarySort;
     s.updatesGroup = UpdatesGroup.values.where((e) => e.name == v<String>('updatesGroup')).firstOrNull ?? s.updatesGroup;

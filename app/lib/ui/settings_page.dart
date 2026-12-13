@@ -153,6 +153,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 value: st.preloadNextChapter,
                 onChanged: (v) => _set((s) => s.preloadNextChapter = v),
               ),
+              SwitchListTile(
+                title: const Text('Restore faded scans'),
+                subtitle: const Text('Detects washed-out chapters and restores their contrast. Judged once per chapter.'),
+                value: st.enhanceFaded,
+                onChanged: (v) => _set((s) => s.enhanceFaded = v),
+              ),
               ListTile(
                 title: Text(st.downloadAhead == 0 ? 'Download ahead: off' : 'Download ${st.downloadAhead} chapters ahead'),
                 trailing: _stepper(st.downloadAhead, 0, 10, (v) => _set((s) => s.downloadAhead = v)),
