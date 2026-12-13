@@ -8,12 +8,17 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 
 class HttpStatusError implements Exception {
-  HttpStatusError(this.status, this.host);
+  HttpStatusError(this.status, this.host, {this.retryAfter});
+  final Duration? retryAfter;
   final int status;
   final String host;
   @override
   String toString() {
-    if (status == 403 || status == 503) return '$host blocked the app (HTTP $status). Try Unlock in Settings › Sources.';
+    if (Http.isPaced(host)) {
+      if (status == 429 || status == 503) return '$host is busy or limiting requests (HTTP $status). Wait a minute and try again.';
+      return '$host answered HTTP $status.';
+    }
+    if (status == 403 || status == 503) return '$host blocked the app (HTTP $status). Try ⋯ then Unlock in Settings › Sources.';
     return '$host answered HTTP $status.';
   }
 }
@@ -61,6 +66,23 @@ class Http {
 
   static final http.Client _client = http.Client();
 
+  /// API hosts with strict rate limits: requests are spaced out and 429/503 are retried.
+  static const _pacedHosts = {'api.mangadex.org': Duration(milliseconds: 500)};
+  static final Map<String, DateTime> _nextSlot = {};
+  static bool isPaced(String host) => _pacedHosts.containsKey(host);
+
+  /// Reserves the next free slot for [host] (synchronously, so callers queue in order).
+  static Future<void> _pace(String host) {
+    final gap = _pacedHosts[host];
+    if (gap == null) return Future.value();
+    final now = DateTime.now();
+    var at = _nextSlot[host] ?? now;
+    if (at.isBefore(now)) at = now;
+    _nextSlot[host] = at.add(gap);
+    final wait = at.difference(now);
+    return wait > Duration.zero ? Future.delayed(wait) : Future.value();
+  }
+
   /// host -> cookie name -> value
   static final Map<String, Map<String, String>> _cookies = {};
 
@@ -100,6 +122,26 @@ class Http {
     String? body,
     Map<String, String> headers = const {},
   }) async {
+    for (var attempt = 0;; attempt++) {
+      await _pace(url.host);
+      try {
+        return await _sendOnce(url, method: method, body: body, headers: headers);
+      } on HttpStatusError catch (e) {
+        if (!isPaced(url.host) || (e.status != 429 && e.status != 503) || attempt >= 3) rethrow;
+        final wait = e.retryAfter ?? Duration(seconds: 1 << attempt);
+        final until = DateTime.now().add(wait);
+        if (until.isAfter(_nextSlot[url.host] ?? until)) _nextSlot[url.host] = until;
+        await Future.delayed(wait);
+      }
+    }
+  }
+
+  static Future<http.Response> _sendOnce(
+    Uri url, {
+    String method = 'GET',
+    String? body,
+    Map<String, String> headers = const {},
+  }) async {
     final req = http.Request(method, url);
     req.headers['User-Agent'] = safariUA;
     req.headers['Accept-Language'] = 'en-US,en;q=0.9';
@@ -121,7 +163,10 @@ class Http {
       throw TimeoutError(15);
     }
     _storeCookies(url, res.headers['set-cookie']);
-    if (res.statusCode < 200 || res.statusCode >= 300) throw HttpStatusError(res.statusCode, url.host);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      final ra = int.tryParse(res.headers['retry-after'] ?? '');
+      throw HttpStatusError(res.statusCode, url.host, retryAfter: ra == null ? null : Duration(seconds: ra.clamp(1, 30)));
+    }
     return res;
   }
 
