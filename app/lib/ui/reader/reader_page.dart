@@ -203,12 +203,19 @@ class _ReaderPageState extends State<ReaderPage> {
     try {
       final items = await _fetch(next);
       if (!mounted) return;
+      final oldLen = _all.length;
       setState(() {
         _after.addAll(items);
         _after.add(_Item.divider(next));
         _lastLoaded = next;
         _nextError = null;
       });
+      // Swiped onto the "loading next chapter" page meanwhile: it is now the real first page.
+      if (!_strip && _current >= oldLen) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _arrive(_current);
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _nextError = describe(e));
     } finally {
@@ -330,6 +337,10 @@ class _ReaderPageState extends State<ReaderPage> {
     if (pos.pixels > pos.maxScrollExtent - pos.viewportDimension * 4) _loadNext();
     if (pos.pixels < pos.minScrollExtent + pos.viewportDimension) _loadPrev();
   }
+
+  /// Swipe mode: a placeholder page after the last loaded page while the next chapter is not here
+  /// yet, so a swipe always turns (and waits or retries) instead of dragging and bouncing back.
+  bool get _swipeTail => !_strip && !_noNext && _lastLoaded + 1 < _chapters.length;
 
   void _onPageChanged(int i) {
     _arrive(i);
@@ -742,8 +753,18 @@ class _ReaderPageState extends State<ReaderPage> {
       reverse: _rtl,
       physics: _zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
       onPageChanged: _onPageChanged,
-      itemCount: all.length,
+      itemCount: all.length + (_swipeTail ? 1 : 0),
       itemBuilder: (context, i) {
+        if (i >= all.length) {
+          return Center(
+            child: _nextError != null
+                ? _RetryNote(message: _nextError!, onRetry: () {
+                    setState(() => _nextError = null);
+                    _loadNext();
+                  })
+                : const CircularProgressIndicator(),
+          );
+        }
         final it = all[i];
         if (it.isDivider) return Center(child: _Divider(chapters: _chapters, index: it.chapter));
         return _ZoomPage(
