@@ -366,7 +366,7 @@ class _SourcesPageState extends State<SourcesPage> {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Text(
-                  'Drag to set priority: higher sources win when several have the same chapter. HTTP 403 means the site wants a browser check: tap ⋯ then Unlock. "No longer exists" means the site moved: tap ⋯ then Change address.',
+                  'Drag to set priority: higher sources win when several have the same chapter. HTTP 403 means the site wants a browser check: tap ⋯ then Unlock (MangaDex is an API and has no Unlock; a 503 or 429 there just means it is busy, wait a minute). "No longer exists" means the site moved: tap ⋯ then Change address.',
                   style: TextStyle(fontSize: 12, color: cs.outline),
                 ),
               ),
