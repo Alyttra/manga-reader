@@ -104,6 +104,11 @@ class _PageImageState extends State<PageImage> {
   void initState() {
     super.initState();
     PageShapes.listeners.add(_onShape);
+    PageEnhance.changes.addListener(_onEnhance);
+  }
+
+  void _onEnhance() {
+    if (mounted) setState(() {});
   }
 
   // When this page's real size becomes known, resize it right away and tell the reader
@@ -173,6 +178,7 @@ class _PageImageState extends State<PageImage> {
   @override
   void dispose() {
     PageShapes.listeners.remove(_onShape);
+    PageEnhance.changes.removeListener(_onEnhance);
     _stream?.removeListener(_listener);
     _info?.dispose();
     super.dispose();
