@@ -66,7 +66,9 @@ class ChapterLevels {
 
   /// Median of the sampled pages (robust against a blank page or a dark splash page), or
   /// null when the chapter already looks fine and should be left untouched.
-  static ChapterLevels? decide(List<PageStats> samples) {
+  /// With [force] the "does it look faded?" check is skipped and the stretch is applied
+  /// whatever the page looks like (the reader's manual "Boost contrast" switch).
+  static ChapterLevels? decide(List<PageStats> samples, {bool force = false}) {
     if (samples.isEmpty) return null;
     double median(List<double> v) {
       final s = List<double>.from(v)..sort();
@@ -77,14 +79,16 @@ class ChapterLevels {
     final white = median([for (final s in samples) s.white]);
     final sat = median([for (final s in samples) s.saturation]);
     final faded = white < 235 || black > 40;
-    if (!faded) return null;
+    if (!faded && !force) return null;
     // Keep it subtle: never stretch from a black point above 70 or a white point below 170
     // (that would be a genuinely dark or grey page, not a faded one).
     final b = black.clamp(0.0, 70.0);
-    var w = white.clamp(170.0, 255.0);
+    // Forced: treat anything brighter than 232 as paper too, so the boost is always visible.
+    var w = white.clamp(170.0, force ? 232.0 : 255.0);
     if (w - b < 40) return null;
-    // Never stretch by more than 1.7x, so screentone detail is not crushed.
-    if (255 / (w - b) > 1.7) w = b + 255 / 1.7;
+    // Never stretch by more than 1.7x (2x when forced), so screentone detail is not crushed.
+    final cap = force ? 2.0 : 1.7;
+    if (255 / (w - b) > cap) w = b + 255 / cap;
     return ChapterLevels(black: b, white: w, saturation: sat > 0.15 ? 1.15 : 1.0);
   }
 
@@ -113,6 +117,8 @@ class ChapterLevels {
 class PageEnhance {
   static final Map<String, ColorFilter?> _byUrl = {};
   static final Map<String, Future<void>> _running = {};
+  static final Map<String, String> _status = {};
+  static final Set<String> _forced = {};
 
   /// Bumped when a chapter's decision arrives, so pages already on screen can repaint.
   static final ValueNotifier<int> changes = ValueNotifier(0);
@@ -124,18 +130,45 @@ class PageEnhance {
   /// its pages. Thumbnails are decoded by the engine at ~96 px wide, so this is cheap.
   static Future<void> analyze(List<PageRef> pages) {
     if (pages.isEmpty) return Future.value();
-    return _running.putIfAbsent(pages.first.url, () => _analyze(pages));
+    return _running.putIfAbsent(pages.first.url, () => _analyze(pages, false));
   }
 
-  static Future<void> _analyze(List<PageRef> pages) async {
+  /// What was decided for this page's chapter, for the reader's menu.
+  static String statusFor(String url) => _status[url] ?? 'Not checked yet';
+
+  /// True when the reader's "Boost contrast" switch forced this chapter.
+  static bool isForced(String url) => _forced.contains(url);
+
+  /// Manual override from the reader menu: re-reads the chapter and applies the stretch
+  /// whether or not it looks faded ([force] true), or goes back to automatic ([force] false).
+  static Future<void> setForced(List<PageRef> pages, bool force) {
+    if (pages.isEmpty) return Future.value();
+    for (final p in pages) {
+      force ? _forced.add(p.url) : _forced.remove(p.url);
+    }
+    return _running[pages.first.url] = _analyze(pages, force);
+  }
+
+  static Future<void> _analyze(List<PageRef> pages, bool force) async {
     final picks = <int>{pages.length ~/ 4, pages.length ~/ 2, pages.length * 3 ~/ 4}.toList();
     final stats = await Future.wait([for (final i in picks) _stats(pages[i])]);
-    final levels = ChapterLevels.decide([for (final s in stats) ?s]);
+    final ok = [for (final s in stats) ?s];
+    final levels = ChapterLevels.decide(ok, force: force);
     final f = levels?.filter;
+    final String note;
+    if (ok.isEmpty) {
+      note = 'Could not read the pages to measure them';
+    } else if (levels == null) {
+      final w = ok.map((e) => e.white).reduce((a, b) => a + b) / ok.length;
+      note = 'Looks fine, left as is (paper ${w.round()}/255)';
+    } else {
+      note = 'Applied: paper ${levels.white.round()} to 255, ink ${levels.black.round()} to 0';
+    }
     for (final p in pages) {
       _byUrl[p.url] = f;
+      _status[p.url] = note;
     }
-    if (f != null) changes.value++;
+    changes.value++;
   }
 
   static Future<PageStats?> _stats(PageRef p) async {
@@ -160,6 +193,9 @@ class PageEnhance {
       },
     );
     stream.addListener(l);
-    return c.future;
+    return c.future.timeout(const Duration(seconds: 10), onTimeout: () {
+      stream.removeListener(l);
+      return null;
+    });
   }
 }

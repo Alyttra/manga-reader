@@ -964,6 +964,28 @@ class _ReaderPageState extends State<ReaderPage> {
                     },
                   ),
                 ),
+              Builder(
+                builder: (context) {
+                  final c = _currentChapter;
+                  final pages = [
+                    for (final it in _all)
+                      if (it.chapter == c && !it.isDivider) it.page!,
+                  ];
+                  if (pages.isEmpty) return const SizedBox.shrink();
+                  final forced = PageEnhance.isForced(pages.first.url);
+                  return SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Boost contrast (this chapter)', style: TextStyle(fontSize: 13)),
+                    subtitle: Text(PageEnhance.statusFor(pages.first.url), style: const TextStyle(fontSize: 11)),
+                    value: forced,
+                    onChanged: (v) async {
+                      await PageEnhance.setForced(pages, v);
+                      if (mounted) setState(() {});
+                    },
+                  );
+                },
+              ),
               const SizedBox(height: 6),
               // Previous and Next sit on the side that matches the swipe direction.
               Row(
