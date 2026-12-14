@@ -972,15 +972,15 @@ class _ReaderPageState extends State<ReaderPage> {
                       if (it.chapter == c && !it.isDivider) it.page!,
                   ];
                   if (pages.isEmpty) return const SizedBox.shrink();
-                  final forced = PageEnhance.isForced(pages.first.url);
+                  final on = PageEnhance.isOn(pages.first.url);
                   return SwitchListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Boost contrast (this chapter)', style: TextStyle(fontSize: 13)),
                     subtitle: Text(PageEnhance.statusFor(pages.first.url), style: const TextStyle(fontSize: 11)),
-                    value: forced,
+                    value: on,
                     onChanged: (v) async {
-                      await PageEnhance.setForced(pages, v);
+                      await PageEnhance.setOn(pages, v);
                       if (mounted) setState(() {});
                     },
                   );
