@@ -60,4 +60,17 @@ void main() {
     final m = forced.matrix;
     expect(m[0] * 200 + m[4], greaterThan(200));
   });
+
+  test('healthy chapter with solid black and white paper is left alone', () {
+    final px = [for (var i = 0; i < 2000; i++) i < 200 ? 0 : (i < 500 ? 120 : 255)];
+    final stats = PageStats.fromRgba(_gray(px))!;
+    expect(ChapterLevels.decide([stats, stats, stats]), isNull);
+  });
+
+  test('blacks that never get black mark a chapter as faded even with white paper', () {
+    final px = [for (var i = 0; i < 2000; i++) i < 200 ? 45 : (i < 500 ? 140 : 252)];
+    final stats = PageStats.fromRgba(_gray(px))!;
+    final levels = ChapterLevels.decide([stats, stats, stats])!;
+    expect(levels.black, 45);
+  });
 }

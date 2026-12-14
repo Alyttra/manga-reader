@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:isolate';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -7,22 +9,23 @@ import 'package:flutter/painting.dart';
 import '../../core/net_image.dart';
 import '../../models/models.dart';
 
-/// Brightness statistics of one small sampled page.
+/// Brightness statistics of one sampled page.
 class PageStats {
-  const PageStats({required this.black, required this.white, required this.saturation});
+  const PageStats({required this.darkest, required this.white, required this.saturation});
 
-  /// Dark end of the page's tones (2nd percentile of brightness, 0..255).
-  final double black;
+  /// Darkest real tone on the page (0.3rd percentile of brightness, 0..255). A healthy scan
+  /// has solid black (about 0); a faded one never gets darker than ~20 or more.
+  final double darkest;
 
   /// Paper tone: the 75th percentile of brightness (0..255). A healthy page is mostly bright
-  /// paper, so this is ~250; a faded or grey-paper scan sits well below that even when a few
-  /// speech bubbles or text still reach pure white and black.
+  /// paper (~250); a faded or grey-paper scan sits well below that.
   final double white;
 
   /// Mean colourfulness, 0 for pure grayscale, up to 1.
   final double saturation;
 
-  /// Reads a tiny RGBA thumbnail (a few thousand pixels, so this takes well under a millisecond).
+  /// Reads an RGBA thumbnail. Runs on a background isolate in the reader (see
+  /// [PageEnhance]), never on the UI thread.
   static PageStats? fromRgba(Uint8List rgba) {
     final n = rgba.length ~/ 4;
     if (n < 64) return null;
@@ -50,7 +53,7 @@ class PageStats {
       return 255;
     }
 
-    return PageStats(black: pct(0.02), white: pct(0.75), saturation: counted == 0 ? 0 : sat / counted);
+    return PageStats(darkest: pct(0.003), white: pct(0.75), saturation: counted == 0 ? 0 : sat / counted);
   }
 }
 
@@ -75,22 +78,25 @@ class ChapterLevels {
       return s[s.length ~/ 2];
     }
 
-    final black = median([for (final s in samples) s.black]);
+    final black = median([for (final s in samples) s.darkest]);
     final white = median([for (final s in samples) s.white]);
     final sat = median([for (final s in samples) s.saturation]);
-    final faded = white < 235 || black > 40;
-    if (!faded && !force) return null;
-    // Keep it subtle: never stretch from a black point above 70 or a white point below 170
-    // (that would be a genuinely dark or grey page, not a faded one).
+    if (!force && !looksFaded(black, white)) return null;
+    // Never stretch from a black point above 70 or a white point below 170 (that would be a
+    // genuinely dark or grey page, not a faded one).
     final b = black.clamp(0.0, 70.0);
-    // Forced: treat anything brighter than 232 as paper too, so the boost is always visible.
-    var w = white.clamp(170.0, force ? 232.0 : 255.0);
+    // Pull grey paper up towards white, but treat anything brighter than 245 (232 when forced
+    // on a healthy chapter) as paper already, so light screentone survives.
+    var w = white.clamp(170.0, force ? 232.0 : 245.0);
     if (w - b < 40) return null;
     // Never stretch by more than 1.7x (2x when forced), so screentone detail is not crushed.
     final cap = force ? 2.0 : 1.7;
     if (255 / (w - b) > cap) w = b + 255 / cap;
     return ChapterLevels(black: b, white: w, saturation: sat > 0.15 ? 1.15 : 1.0);
   }
+
+  /// A chapter is faded when its blacks never get properly black, or its paper is grey.
+  static bool looksFaded(double darkest, double paper) => darkest > 28 || paper < 235;
 
   /// 4x5 colour matrix: out = saturation(levels(in)).
   List<double> get matrix {
@@ -112,41 +118,66 @@ class ChapterLevels {
   ColorFilter get filter => ColorFilter.matrix(matrix);
 }
 
+enum _Mode { auto, on, off }
+
 /// Per-chapter restoration of faded scans. A chapter is either all faded or not, so a few
-/// sampled pages decide for the whole chapter.
+/// sampled pages decide for the whole chapter. Nothing is remembered between chapters or
+/// launches: each chapter is judged on its own, and you can override it from the reader menu.
 class PageEnhance {
   static final Map<String, ColorFilter?> _byUrl = {};
   static final Map<String, Future<void>> _running = {};
   static final Map<String, String> _status = {};
-  static final Set<String> _forced = {};
+  static final Map<String, _Mode> _mode = {}; // keyed by the chapter's first page url
 
-  /// Bumped when a chapter's decision arrives, so pages already on screen can repaint.
+  /// Bumped when a chapter's decision changes, so pages already on screen can repaint.
   static final ValueNotifier<int> changes = ValueNotifier(0);
 
-  /// Filter for this page's chapter, or null (not analysed yet, or no restoration needed).
+  /// Filter for this page's chapter, or null (not analysed yet, or not applied).
   static ColorFilter? filterFor(String url) => _byUrl[url];
 
-  /// Samples up to 3 pages spread across the chapter and records one decision for all of
-  /// its pages. Thumbnails are decoded by the engine at ~96 px wide, so this is cheap.
-  static Future<void> analyze(List<PageRef> pages) {
-    if (pages.isEmpty) return Future.value();
-    return _running.putIfAbsent(pages.first.url, () => _analyze(pages, false));
-  }
+  /// True while this chapter's pages are being altered (by auto-detect or by you).
+  static bool isOn(String url) => _byUrl[url] != null;
+
+  /// True when the chapter was switched on by hand, even if the Settings toggle is off.
+  static bool isForced(String url) => _modeOf(url) == _Mode.on;
+
+  static final Map<String, String> _chapterOf = {};
+  static _Mode _modeOf(String url) => _mode[_chapterOf[url] ?? url] ?? _Mode.auto;
 
   /// What was decided for this page's chapter, for the reader's menu.
   static String statusFor(String url) => _status[url] ?? 'Not checked yet';
 
-  /// True when the reader's "Boost contrast" switch forced this chapter.
-  static bool isForced(String url) => _forced.contains(url);
-
-  /// Manual override from the reader menu: re-reads the chapter and applies the stretch
-  /// whether or not it looks faded ([force] true), or goes back to automatic ([force] false).
-  static Future<void> setForced(List<PageRef> pages, bool force) {
+  /// Samples up to 3 pages spread across the chapter and records one decision for all of
+  /// its pages. Pixels are read on a background isolate.
+  static Future<void> analyze(List<PageRef> pages) {
     if (pages.isEmpty) return Future.value();
+    final key = pages.first.url;
     for (final p in pages) {
-      force ? _forced.add(p.url) : _forced.remove(p.url);
+      _chapterOf[p.url] = key;
     }
-    return _running[pages.first.url] = _analyze(pages, force);
+    if (_mode[key] == _Mode.off) return Future.value();
+    return _running.putIfAbsent(key, () => _analyze(pages, _mode[key] == _Mode.on));
+  }
+
+  /// The reader's switch: on forces the stretch for this chapter, off removes it. Only this
+  /// chapter, only for this session.
+  static Future<void> setOn(List<PageRef> pages, bool on) async {
+    if (pages.isEmpty) return;
+    final key = pages.first.url;
+    for (final p in pages) {
+      _chapterOf[p.url] = key;
+    }
+    if (on) {
+      _mode[key] = _Mode.on;
+      await (_running[key] = _analyze(pages, true));
+    } else {
+      _mode[key] = _Mode.off;
+      for (final p in pages) {
+        _byUrl[p.url] = null;
+        _status[p.url] = 'Off (you turned it off for this chapter)';
+      }
+      changes.value++;
+    }
   }
 
   static Future<void> _analyze(List<PageRef> pages, bool force) async {
@@ -158,11 +189,15 @@ class PageEnhance {
     final String note;
     if (ok.isEmpty) {
       note = 'Could not read the pages to measure them';
-    } else if (levels == null) {
-      final w = ok.map((e) => e.white).reduce((a, b) => a + b) / ok.length;
-      note = 'Looks fine, left as is (paper ${w.round()}/255)';
     } else {
-      note = 'Applied: paper ${levels.white.round()} to 255, ink ${levels.black.round()} to 0';
+      final d = ok.map((e) => e.darkest).reduce((a, b) => a + b) / ok.length;
+      final w = ok.map((e) => e.white).reduce((a, b) => a + b) / ok.length;
+      final seen = 'darkest ${d.round()}, paper ${w.round()}';
+      if (levels == null) {
+        note = 'Looks fine, left as is ($seen)';
+      } else {
+        note = '${force ? 'Boosted by you' : 'Faded, boosted automatically'} ($seen)';
+      }
     }
     for (final p in pages) {
       _byUrl[p.url] = f;
@@ -173,14 +208,20 @@ class PageEnhance {
 
   static Future<PageStats?> _stats(PageRef p) async {
     final c = Completer<PageStats?>();
-    final stream = NetImage.sized(p.url, headers: p.headers, width: 96).resolve(ImageConfiguration.empty);
+    final stream = NetImage.sized(p.url, headers: p.headers, width: 512).resolve(ImageConfiguration.empty);
     late ImageStreamListener l;
     l = ImageStreamListener(
       (info, _) async {
         stream.removeListener(l);
         try {
           final data = await info.image.toByteData(format: ui.ImageByteFormat.rawRgba);
-          c.complete(data == null ? null : PageStats.fromRgba(data.buffer.asUint8List()));
+          if (data == null) {
+            c.complete(null);
+          } else {
+            // Count the pixels on a background isolate so the UI thread never does it.
+            final bytes = TransferableTypedData.fromList([data.buffer.asUint8List()]);
+            c.complete(await Isolate.run(() => PageStats.fromRgba(bytes.materialize().asUint8List())));
+          }
         } catch (_) {
           c.complete(null);
         } finally {
