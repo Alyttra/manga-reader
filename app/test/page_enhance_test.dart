@@ -50,4 +50,14 @@ void main() {
     final m = levels.matrix;
     expect(m[0] * 190 + m[4], greaterThan(190));
   });
+
+  test('force applies a boost even to a page that looks healthy', () {
+    final px = [for (var i = 0; i < 1000; i++) i < 100 ? 5 : (i < 200 ? 128 : 250)];
+    final stats = PageStats.fromRgba(_gray(px))!;
+    expect(ChapterLevels.decide([stats]), isNull);
+    final forced = ChapterLevels.decide([stats], force: true)!;
+    expect(forced.white, lessThanOrEqualTo(232));
+    final m = forced.matrix;
+    expect(m[0] * 200 + m[4], greaterThan(200));
+  });
 }

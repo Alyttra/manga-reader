@@ -188,7 +188,7 @@ class _PageImageState extends State<PageImage> {
   Widget build(BuildContext context) {
     final aspect = PageShapes.of(widget.url, widget.fallbackAspect);
     final info = _info;
-    final filter = LibraryStore.instance.settings.enhanceFaded ? PageEnhance.filterFor(widget.url) : null;
+    final filter = (LibraryStore.instance.settings.enhanceFaded || PageEnhance.isForced(widget.url)) ? PageEnhance.filterFor(widget.url) : null;
     Widget tint(Widget image) => filter == null ? image : ColorFiltered(colorFilter: filter, child: image);
     if (info == null) {
       return LayoutBuilder(
