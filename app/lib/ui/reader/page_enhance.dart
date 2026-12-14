@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
 import '../../core/net_image.dart';
@@ -11,10 +12,12 @@ import '../../models/models.dart';
 class PageStats {
   const PageStats({required this.black, required this.white, required this.saturation});
 
-  /// Dark end of the page's tones (0.5th percentile of brightness, 0..255).
+  /// Dark end of the page's tones (2nd percentile of brightness, 0..255).
   final double black;
 
-  /// Light end (99th percentile of brightness, 0..255). For a manga page this is the paper.
+  /// Paper tone: the 75th percentile of brightness (0..255). A healthy page is mostly bright
+  /// paper, so this is ~250; a faded or grey-paper scan sits well below that even when a few
+  /// speech bubbles or text still reach pure white and black.
   final double white;
 
   /// Mean colourfulness, 0 for pure grayscale, up to 1.
@@ -48,7 +51,7 @@ class PageStats {
       return 255;
     }
 
-    return PageStats(black: pct(0.005), white: pct(0.99), saturation: counted == 0 ? 0 : sat / counted);
+    return PageStats(black: pct(0.02), white: pct(0.75), saturation: counted == 0 ? 0 : sat / counted);
   }
 }
 
@@ -74,13 +77,15 @@ class ChapterLevels {
     final black = median([for (final s in samples) s.black]);
     final white = median([for (final s in samples) s.white]);
     final sat = median([for (final s in samples) s.saturation]);
-    final faded = white < 238 || black > 40 || (white - black) < 200;
+    final faded = white < 235 || black > 40;
     if (!faded) return null;
     // Keep it subtle: never stretch from a black point above 70 or a white point below 170
     // (that would be a genuinely dark or grey page, not a faded one).
     final b = black.clamp(0.0, 70.0);
-    final w = white.clamp(170.0, 255.0);
+    var w = white.clamp(170.0, 255.0);
     if (w - b < 40) return null;
+    // Never stretch by more than 1.7x, so screentone detail is not crushed.
+    if (255 / (w - b) > 1.7) w = b + 255 / 1.7;
     return ChapterLevels(black: b, white: w, saturation: sat > 0.15 ? 1.15 : 1.0);
   }
 
@@ -110,6 +115,9 @@ class PageEnhance {
   static final Map<String, ColorFilter?> _byUrl = {};
   static final Map<String, Future<void>> _running = {};
 
+  /// Bumped when a chapter's decision arrives, so pages already on screen can repaint.
+  static final ValueNotifier<int> changes = ValueNotifier(0);
+
   /// Filter for this page's chapter, or null (not analysed yet, or no restoration needed).
   static ColorFilter? filterFor(String url) => _byUrl[url];
 
@@ -128,6 +136,7 @@ class PageEnhance {
     for (final p in pages) {
       _byUrl[p.url] = f;
     }
+    if (f != null) changes.value++;
   }
 
   static Future<PageStats?> _stats(PageRef p) async {

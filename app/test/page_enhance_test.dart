@@ -37,4 +37,17 @@ void main() {
     final dark = PageStats.fromRgba(_gray([for (var i = 0; i < 1000; i++) i < 900 ? 10 : 200]))!;
     expect(ChapterLevels.decide([faded, faded, dark]), isNotNull);
   });
+
+  test('grey full-bleed page with a few pure white bubbles is still restored', () {
+    // 5% ink at 20, 20% dark tone at 100, 45% mid grey at 190, 25% light grey at 217, 5% pure white bubbles.
+    final px = [
+      for (var i = 0; i < 2000; i++)
+        i < 100 ? 20 : (i < 500 ? 100 : (i < 1400 ? 190 : (i < 1900 ? 217 : 255))),
+    ];
+    final stats = PageStats.fromRgba(_gray(px))!;
+    final levels = ChapterLevels.decide([stats, stats, stats])!;
+    expect(levels.white, lessThan(235));
+    final m = levels.matrix;
+    expect(m[0] * 190 + m[4], greaterThan(190));
+  });
 }
