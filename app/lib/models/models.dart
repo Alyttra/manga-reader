@@ -257,6 +257,29 @@ enum ReadStatus {
   static ReadStatus? parse(String? s) => values.where((v) => v.name == (s == 'read' ? 'completed' : s)).firstOrNull;
 }
 
+/// Where a title stands with its publisher, normalised from whatever words the sources use.
+enum PublicationStatus {
+  inProgress('In Progress'),
+  hiatus('Hiatus'),
+  completed('Completed'),
+  cancelled('Cancelled');
+
+  const PublicationStatus(this.label);
+  final String label;
+
+  static PublicationStatus? parse(String? raw) {
+    final s = raw?.trim().toLowerCase() ?? '';
+    if (s.isEmpty) return null;
+    if (s.contains('hiatus') || s.contains('on hold') || s.contains('paused')) return hiatus;
+    if (s.contains('cancel') || s.contains('discontinu') || s.contains('dropped')) return cancelled;
+    if (s.contains('complete') || s.contains('finish') || s.contains('ended')) return completed;
+    if (s.contains('ongoing') || s.contains('progress') || s.contains('releasing') || s.contains('publishing') || s.contains('serial')) {
+      return inProgress;
+    }
+    return null;
+  }
+}
+
 /// A manga in the app: one entry, linked to any number of sources.
 class Series {
   Series({required this.id, required this.title});
@@ -348,6 +371,16 @@ class Series {
   ReadingLayout get layout => readingLayout ?? autoLayout;
 
   Set<String> get genreKeys => {for (final g in genres) TagMerger.key(g)}..remove('');
+
+  /// Publication status pooled across sources: MangaDex first, then any other site, then the saved value.
+  PublicationStatus? get publication {
+    final ordered = [...links.where((l) => l.source == 'mangadex'), ...links.where((l) => l.source != 'mangadex')];
+    for (final raw in [for (final l in ordered) l.status, status]) {
+      final p = PublicationStatus.parse(raw);
+      if (p != null) return p;
+    }
+    return null;
+  }
 
   int? get malId => links.map((l) => l.malId).whereType<int>().firstOrNull;
 
