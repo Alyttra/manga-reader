@@ -1,0 +1,14 @@
+name: Probe macOS runners
+on:
+  push:
+    branches: ['claude/project-thread-2mo1de']
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15, macos-14, macos-latest, macos-15-xlarge]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - run: sw_vers; xcodebuild -version
