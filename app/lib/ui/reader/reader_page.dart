@@ -446,7 +446,8 @@ class _ReaderPageState extends State<ReaderPage> {
     if (_warming) return;
     _warming = true;
     try {
-      while (mounted) {
+      while (true) {
+        if (!mounted) return;
         final all = _all;
         final width = decodeWidth(context);
         final pageW = _pageWidth;
@@ -469,6 +470,7 @@ class _ReaderPageState extends State<ReaderPage> {
         }
         if (next == null) break;
         _warm.add(next.url);
+        if (!mounted) return;
         await precacheImage(NetImage.sized(next.url, headers: next.headers, width: width), context, onError: (_, _) {});
         await Future<void>.delayed(const Duration(milliseconds: 8));
       }
