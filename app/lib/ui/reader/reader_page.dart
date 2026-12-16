@@ -142,6 +142,9 @@ class _ReaderPageState extends State<ReaderPage> {
     final cache = PaintingBinding.instance.imageCache;
     cache.clear();
     cache.clearLiveImages();
+    // Tall manhwa pages are decoded at full sharpness (tens of MB each): room for many.
+    cache.maximumSizeBytes = 1 << 30;
+    cache.maximumSize = 1000;
   }
 
   @override
@@ -150,7 +153,10 @@ class _ReaderPageState extends State<ReaderPage> {
     // off the UI thread. (Switching chapter opens a new reader before the old one closes.)
     if (--ImageStore.instance.readers <= 0) {
       ImageStore.instance.readers = 0;
-      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache
+        ..clear()
+        ..maximumSizeBytes = 250 << 20
+        ..maximumSize = 400;
     }
     _commit();
     HistoryStore.instance.close();
@@ -429,18 +435,59 @@ class _ReaderPageState extends State<ReaderPage> {
     });
   }
 
+  final Set<String> _warm = {};
+  bool _warming = false;
+
+  /// Decodes pages ahead of you, one at a time, until about ten screens of strip (or eight
+  /// swipe pages) are ready at full sharpness. The decode runs on the engine's own threads
+  /// and the pictures sit in the (large) image cache, so a page that scrolls into view is
+  /// already there: nothing lands mid-scroll.
+  Future<void> _warmAhead() async {
+    if (_warming) return;
+    _warming = true;
+    try {
+      while (mounted) {
+        final all = _all;
+        final width = decodeWidth(context);
+        final pageW = _pageWidth;
+        final budget = MediaQuery.sizeOf(context).height * 10;
+        _Item? next;
+        var used = 0.0;
+        var count = 0;
+        for (var k = 1; _current + k < all.length; k++) {
+          final it = all[_current + k];
+          if (it.isDivider) continue;
+          if (_strip) {
+            used += _itemHeight(it, pageW);
+            if (used > budget) break;
+          } else if (++count > 8) {
+            break;
+          }
+          if (_warm.contains(it.url)) continue;
+          next = it;
+          break;
+        }
+        if (next == null) break;
+        _warm.add(next.url);
+        await precacheImage(NetImage.sized(next.url, headers: next.headers, width: width), context, onError: (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 8));
+      }
+    } finally {
+      _warming = false;
+    }
+  }
+
   /// Learns the size of the pages ahead (download + header only) and decodes the next 3 at
   /// full sharpness. Pages behind you get their sizes too, in case you scroll back.
   void _preload() {
     final all = _all;
-    final width = decodeWidth(context);
     final ahead = store.settings.preloadPages.clamp(2, 30) * 2;
     for (var k = 1; k <= ahead && _current + k < all.length; k++) {
       final it = all[_current + k];
       if (it.isDivider) continue;
       PageShapes.learn(it.url, headers: it.headers);
-      if (k <= 3) precacheImage(NetImage.sized(it.url, headers: it.headers, width: width), context, onError: (_, _) {});
     }
+    _warmAhead();
     for (var k = 1; k <= 4 && _current - k >= 0; k++) {
       final it = all[_current - k];
       if (!it.isDivider) PageShapes.learn(it.url, headers: it.headers);
