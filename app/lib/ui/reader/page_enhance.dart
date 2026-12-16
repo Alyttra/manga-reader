@@ -168,6 +168,7 @@ class PageEnhance {
     }
     if (on) {
       _mode[key] = _Mode.on;
+      _running.remove(key);
       await (_running[key] = _analyze(pages, true));
     } else {
       _mode[key] = _Mode.off;
@@ -180,9 +181,19 @@ class PageEnhance {
   }
 
   static Future<void> _analyze(List<PageRef> pages, bool force) async {
-    final picks = <int>{pages.length ~/ 4, pages.length ~/ 2, pages.length * 3 ~/ 4}.toList();
-    final stats = await Future.wait([for (final i in picks) _stats(pages[i])]);
-    final ok = [for (final s in stats) ?s];
+    // Sample 3 pages. If none could be read (slow network, a page still queued behind other
+    // downloads), try again with other pages before giving up.
+    final n = pages.length;
+    var ok = <PageStats>[];
+    for (final set in [
+      [n ~/ 4, n ~/ 2, n * 3 ~/ 4],
+      [n ~/ 3, n - 1, 0],
+    ]) {
+      final picks = set.toSet().toList();
+      final stats = await Future.wait([for (final i in picks) _stats(pages[i])]);
+      ok = [for (final s in stats) ?s];
+      if (ok.isNotEmpty) break;
+    }
     final levels = ChapterLevels.decide(ok, force: force);
     final f = levels?.filter;
     final String note;
@@ -202,8 +213,17 @@ class PageEnhance {
       _byUrl[p.url] = f;
       _status[p.url] = note;
     }
+    // A failed read is not a decision: let the next try (reopening the chapter, or the
+    // switch) measure again instead of reusing the failure.
+    if (ok.isEmpty) _running.remove(pages.first.url);
     changes.value++;
   }
+
+  /// Kept in its own method on purpose: a closure made inside the image callback would drag
+  /// the image, the completer and the stream along to the isolate, which cannot send them
+  /// ("unsendable object") and so every read failed. Here the closure holds only the bytes.
+  static Future<PageStats?> _measure(TransferableTypedData bytes) =>
+      Isolate.run(() => PageStats.fromRgba(bytes.materialize().asUint8List()));
 
   static Future<PageStats?> _stats(PageRef p) async {
     final c = Completer<PageStats?>();
@@ -219,7 +239,7 @@ class PageEnhance {
           } else {
             // Count the pixels on a background isolate so the UI thread never does it.
             final bytes = TransferableTypedData.fromList([data.buffer.asUint8List()]);
-            c.complete(await Isolate.run(() => PageStats.fromRgba(bytes.materialize().asUint8List())));
+            c.complete(await _measure(bytes));
           }
         } catch (_) {
           c.complete(null);
@@ -233,7 +253,7 @@ class PageEnhance {
       },
     );
     stream.addListener(l);
-    return c.future.timeout(const Duration(seconds: 10), onTimeout: () {
+    return c.future.timeout(const Duration(seconds: 45), onTimeout: () {
       stream.removeListener(l);
       return null;
     });
