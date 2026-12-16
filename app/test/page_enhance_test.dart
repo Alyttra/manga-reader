@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -72,5 +73,20 @@ void main() {
     final stats = PageStats.fromRgba(_gray(px))!;
     final levels = ChapterLevels.decide([stats, stats, stats])!;
     expect(levels.black, 45);
+  });
+
+  test('tone curve: black stays black, paper stays white, mid-greys get darker', () {
+    const levels = ChapterLevels(black: 48, white: 226, saturation: 1.0);
+    final (b, w) = levels.curveLevels;
+    double apply(double v) {
+      final t = ((v - b) / (w - b)).clamp(0.0, 1.0).toDouble();
+      return t <= 0.04045 ? t / 12.92 : math.pow((t + 0.055) / 1.055, 2.4).toDouble();
+    }
+
+    expect(apply(48), lessThan(0.05));
+    expect(apply(226), greaterThan(0.97));
+    final mid = (137 - 48) / (226 - 48); // linear stretch would give 0.5
+    expect(apply(137), lessThan(mid));
+    expect(levels.filters.length, 2);
   });
 }

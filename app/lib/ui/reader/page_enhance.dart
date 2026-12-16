@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:isolate';
 import 'dart:ui' as ui;
 
@@ -98,7 +99,9 @@ class ChapterLevels {
   static bool looksFaded(double darkest, double paper) => darkest > 28 || paper < 235;
 
   /// 4x5 colour matrix: out = saturation(levels(in)).
-  List<double> get matrix {
+  List<double> get matrix => _matrixFor(black, white);
+
+  List<double> _matrixFor(double black, double white) {
     final s = 255.0 / (white - black);
     final o = -black * s;
     const lr = 0.2126, lg = 0.7152, lb = 0.0722;
@@ -114,7 +117,50 @@ class ChapterLevels {
     ];
   }
 
+  /// Tone curve that deepens the mid-greys (gamma 1.3 on top of the levels stretch). A colour
+  /// matrix is straight-line only, so the curve is made by following a levels matrix with the
+  /// engine's sRGB-to-linear step (a power curve), with the matrix's black and white points
+  /// chosen so the two together land on "levels, then gamma 1.3".
+  static const double curveGamma = 1.3;
+
+  /// Black and white points (0..255) of the matrix that goes in front of the power curve.
+  (double, double) get curveLevels {
+    double dec(double v) => v <= 0.04045 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
+    final span = white - black;
+    final xs = [for (var i = 0; i < 64; i++) i / 63];
+    final target = [
+      for (final x in xs) math.pow(((x * 255 - black) / span).clamp(0.0, 1.0), curveGamma).toDouble(),
+    ];
+    var best = double.infinity;
+    var bb = 0.0, bw = 1.0;
+    for (var i = 0; i <= 40; i++) {
+      final fb = -0.1 + 0.4 * i / 40;
+      for (var j = 0; j <= 40; j++) {
+        final fw = 0.7 + 0.4 * j / 40;
+        var err = 0.0;
+        for (var k = 0; k < xs.length; k++) {
+          final y = dec(((xs[k] - fb) / (fw - fb)).clamp(0.0, 1.0).toDouble());
+          // Blacks matter most: errors near black count three times.
+          final d = (y - target[k]).abs() * (target[k] < 0.15 ? 3 : 1);
+          if (d > err) err = d;
+        }
+        if (err < best) {
+          best = err;
+          bb = fb;
+          bw = fw;
+        }
+      }
+    }
+    return (bb * 255, bw * 255);
+  }
+
   ColorFilter get filter => ColorFilter.matrix(matrix);
+
+  /// What the reader draws with, applied in order: the levels matrix, then the power curve.
+  List<ColorFilter> get filters {
+    final (b, w) = curveLevels;
+    return [ColorFilter.matrix(_matrixFor(b, w)), const ColorFilter.srgbToLinearGamma()];
+  }
 }
 
 enum _Mode { auto, on, off }
@@ -123,16 +169,17 @@ enum _Mode { auto, on, off }
 /// sampled pages decide for the whole chapter. Nothing is remembered between chapters or
 /// launches: each chapter is judged on its own, and you can override it from the reader menu.
 class PageEnhance {
-  static final Map<String, ColorFilter?> _byUrl = {};
+  static final Map<String, List<ColorFilter>?> _byUrl = {};
   static final Map<String, Future<void>> _running = {};
   static final Map<String, String> _status = {};
+  static final Map<String, List<PageStats>> _samples = {}; // samples per chapter, for the status text
   static final Map<String, _Mode> _mode = {}; // keyed by the chapter's first page url
 
   /// Bumped when a chapter's decision changes, so pages already on screen can repaint.
   static final ValueNotifier<int> changes = ValueNotifier(0);
 
   /// Filter for this page's chapter, or null (not analysed yet, or not applied).
-  static ColorFilter? filterFor(String url) => _byUrl[url];
+  static List<ColorFilter>? filterFor(String url) => _byUrl[url];
 
   /// True while this chapter's pages are being altered (by auto-detect or by you).
   static bool isOn(String url) => _byUrl[url] != null;
@@ -172,9 +219,22 @@ class PageEnhance {
       await (_running[key] = _analyze(pages, true));
     } else {
       _mode[key] = _Mode.off;
+      // Say what auto-detect itself thought, not just that you turned it off.
+      final seen = _samples[key];
+      final String note;
+      if (seen == null || seen.isEmpty) {
+        note = 'Off';
+      } else {
+        final d = seen.map((e) => e.darkest).reduce((a, b) => a + b) / seen.length;
+        final w = seen.map((e) => e.white).reduce((a, b) => a + b) / seen.length;
+        final fine = ChapterLevels.decide(seen) == null;
+        note = fine
+            ? 'Judged fine, left as is (darkest ${d.round()}, paper ${w.round()})'
+            : 'Judged faded, but you turned it off (darkest ${d.round()}, paper ${w.round()})';
+      }
       for (final p in pages) {
         _byUrl[p.url] = null;
-        _status[p.url] = 'Off (you turned it off for this chapter)';
+        _status[p.url] = note;
       }
       changes.value++;
     }
@@ -194,8 +254,9 @@ class PageEnhance {
       ok = [for (final s in stats) ?s];
       if (ok.isNotEmpty) break;
     }
+    _samples[pages.first.url] = ok;
     final levels = ChapterLevels.decide(ok, force: force);
-    final f = levels?.filter;
+    final f = levels?.filters;
     final String note;
     if (ok.isEmpty) {
       note = 'Could not read the pages to measure them';
