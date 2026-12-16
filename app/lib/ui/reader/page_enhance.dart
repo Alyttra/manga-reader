@@ -219,6 +219,12 @@ class PageEnhance {
     changes.value++;
   }
 
+  /// Kept in its own method on purpose: a closure made inside the image callback would drag
+  /// the image, the completer and the stream along to the isolate, which cannot send them
+  /// ("unsendable object") and so every read failed. Here the closure holds only the bytes.
+  static Future<PageStats?> _measure(TransferableTypedData bytes) =>
+      Isolate.run(() => PageStats.fromRgba(bytes.materialize().asUint8List()));
+
   static Future<PageStats?> _stats(PageRef p) async {
     final c = Completer<PageStats?>();
     final stream = NetImage.sized(p.url, headers: p.headers, width: 512).resolve(ImageConfiguration.empty);
@@ -233,7 +239,7 @@ class PageEnhance {
           } else {
             // Count the pixels on a background isolate so the UI thread never does it.
             final bytes = TransferableTypedData.fromList([data.buffer.asUint8List()]);
-            c.complete(await Isolate.run(() => PageStats.fromRgba(bytes.materialize().asUint8List())));
+            c.complete(await _measure(bytes));
           }
         } catch (_) {
           c.complete(null);
