@@ -189,7 +189,14 @@ class _PageImageState extends State<PageImage> {
     final aspect = PageShapes.of(widget.url, widget.fallbackAspect);
     final info = _info;
     final filter = (LibraryStore.instance.settings.enhanceFaded || PageEnhance.isForced(widget.url)) ? PageEnhance.filterFor(widget.url) : null;
-    Widget tint(Widget image) => filter == null ? image : ColorFiltered(colorFilter: filter, child: image);
+    Widget tint(Widget image) {
+      if (filter == null) return image;
+      // The first filter is the innermost, so it is applied to the picture first.
+      for (final f in filter) {
+        image = ColorFiltered(colorFilter: f, child: image);
+      }
+      return image;
+    }
     if (info == null) {
       return LayoutBuilder(
         builder: (context, c) {
