@@ -64,11 +64,10 @@ void main() {
     expect(m[0] * 200 + m[4], closeTo(200, 6));
   });
 
-  test('fadedness: 0 for a healthy page, 1 for a clearly faded one, in between for mild fading', () {
-    expect(ChapterLevels.fadedness(0, 255), 0);
-    expect(ChapterLevels.fadedness(45, 226), 1);
-    final mild = ChapterLevels.fadedness(20, 240);
-    expect(mild, inExclusiveRange(0.2, 0.9));
+  test('lost range: 0 for a healthy page, about 0.3 for a typical faded scan', () {
+    expect(ChapterLevels.lostRange(0, 255), 0);
+    expect(ChapterLevels.lostRange(48, 226), closeTo(0.30, 0.01));
+    expect(ChapterLevels.lostRange(49, 205), closeTo(0.39, 0.01));
   });
 
   test('healthy chapter with solid black and white paper is left alone', () {
