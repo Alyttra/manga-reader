@@ -137,42 +137,72 @@ class ChapterLevels {
   /// chosen so the two together land on "levels, then gamma 1.3".
   static const double curveGamma = 1.3;
 
-  /// Black and white points (0..255) of the matrix that goes in front of the power curve.
-  (double, double) get curveLevels {
-    double dec(double v) => v <= 0.04045 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
-    final span = white - black;
+  /// The engine's sRGB-to-linear step, sampled once (1025 points) so the search below is cheap.
+  static final List<double> _decTable = [
+    for (var i = 0; i <= 1024; i++)
+      (i / 1024) <= 0.04045 ? (i / 1024) / 12.92 : math.pow(((i / 1024) + 0.055) / 1.055, 2.4).toDouble(),
+  ];
+  static double _dec(double v) => _decTable[(v.clamp(0.0, 1.0) * 1024).round()];
+
+  /// The intended look at brightness [x] (0..1): the levels stretch, then the curve.
+  double _target(double x) => math.pow(((x * 255 - black) / (white - black)).clamp(0.0, 1.0), gamma).toDouble();
+
+  /// Best black and white points (0..255) for the matrix in front of the power curve, and the
+  /// largest remaining difference from the intended look (0..1).
+  (double, double, double) get curveFit {
     final xs = [for (var i = 0; i < 64; i++) i / 63];
-    final target = [
-      for (final x in xs) math.pow(((x * 255 - black) / span).clamp(0.0, 1.0), gamma).toDouble(),
-    ];
+    final target = [for (final x in xs) _target(x)];
     var best = double.infinity;
-    var bb = 0.0, bw = 1.0;
-    for (var i = 0; i <= 40; i++) {
-      final fb = -0.1 + 0.4 * i / 40;
-      for (var j = 0; j <= 40; j++) {
-        final fw = 0.7 + 0.4 * j / 40;
-        var err = 0.0;
+    var bb = 0.0, bw = 1.0, plain = 0.0;
+    for (var i = 0; i <= 60; i++) {
+      final fb = -0.1 + 0.5 * i / 60;
+      for (var j = 0; j <= 60; j++) {
+        final fw = 0.6 + 0.5 * j / 60;
+        var err = 0.0, raw = 0.0;
         for (var k = 0; k < xs.length; k++) {
-          final y = dec(((xs[k] - fb) / (fw - fb)).clamp(0.0, 1.0).toDouble());
+          final y = _dec((xs[k] - fb) / (fw - fb));
+          final d = (y - target[k]).abs();
+          if (d > raw) raw = d;
           // Blacks matter most: errors near black count three times.
-          final d = (y - target[k]).abs() * (target[k] < 0.15 ? 3 : 1);
-          if (d > err) err = d;
+          final w3 = d * (target[k] < 0.15 ? 3 : 1);
+          if (w3 > err) err = w3;
         }
         if (err < best) {
           best = err;
           bb = fb;
           bw = fw;
+          plain = raw;
         }
       }
     }
-    return (bb * 255, bw * 255);
+    return (bb * 255, bw * 255, plain);
+  }
+
+  /// Black and white points (0..255) of the matrix that goes in front of the power curve.
+  (double, double) get curveLevels {
+    final (b, w, _) = curveFit;
+    return (b, w);
   }
 
   ColorFilter get filter => ColorFilter.matrix(matrix);
 
-  /// What the reader draws with, applied in order: the levels matrix, then the power curve.
+  /// What the reader draws with, applied in order. Usually the levels matrix then the power
+  /// curve. But the curve can only be approximated with the engine's built-in steps, and for
+  /// a page that barely needs it (or where the fit is poor) the approximation is further off
+  /// than not applying a curve at all, so then only the levels stretch is used. That is what
+  /// keeps a healthy page unchanged.
   List<ColorFilter> get filters {
-    final (b, w) = curveLevels;
+    final levelsOnly = [ColorFilter.matrix(matrix)];
+    if (gamma - 1 < 0.02) return levelsOnly;
+    final (b, w, fitErr) = curveFit;
+    var levelsErr = 0.0;
+    for (var i = 0; i < 64; i++) {
+      final x = i / 63;
+      final plain = ((x * 255 - black) / (white - black)).clamp(0.0, 1.0);
+      final d = (plain - _target(x)).abs();
+      if (d > levelsErr) levelsErr = d;
+    }
+    if (levelsErr <= fitErr) return levelsOnly;
     return [ColorFilter.matrix(_matrixFor(b, w)), const ColorFilter.srgbToLinearGamma()];
   }
 }

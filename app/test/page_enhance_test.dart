@@ -97,4 +97,19 @@ void main() {
     expect(apply(137), lessThan(mid));
     expect(levels.filters.length, 2);
   });
+
+  test('a healthy page forced on is drawn with levels only, and the matrix is the identity', () {
+    final levels = ChapterLevels.decide([
+      PageStats.fromRgba(_gray([for (var i = 0; i < 2000; i++) i < 200 ? 0 : (i < 500 ? 120 : 255)]))!,
+    ], force: true)!;
+    expect(levels.filters.length, 1);
+    final m = levels.matrix;
+    expect(m[0] * 120 + m[4], closeTo(120, 1));
+    expect(m[0] * 255 + m[4], closeTo(255, 1));
+  });
+
+  test('a typical faded scan still gets the curve', () {
+    const levels = ChapterLevels(black: 48, white: 226, saturation: 1.0, gamma: 1.3);
+    expect(levels.filters.length, 2);
+  });
 }
