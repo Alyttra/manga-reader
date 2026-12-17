@@ -61,11 +61,19 @@ class PageStats {
 /// Decided once for the whole chapter, then applied as a GPU colour matrix: no pixels are
 /// touched on the CPU and nothing is re-decoded.
 class ChapterLevels {
-  const ChapterLevels({required this.black, required this.white, required this.saturation});
+  const ChapterLevels({required this.black, required this.white, required this.saturation, this.gamma = 1.3});
 
   final double black;
   final double white;
   final double saturation;
+
+  /// Strength of the mid-grey curve: 1.0 (none) up to 1.3 for a fully faded chapter.
+  final double gamma;
+
+  /// How faded the measurement says the chapter is, 0 (solid black, white paper: nothing to
+  /// fix) to 1 (clearly faded). Everything the boost does is scaled by it, so a healthy chapter
+  /// is left alone even when the boost is forced on, and a mildly faded one gets a mild fix.
+  static double fadedness(double darkest, double paper) => math.max(darkest / 40, (250 - paper) / 20).clamp(0.0, 1.0).toDouble();
 
   /// Median of the sampled pages (robust against a blank page or a dark splash page), or
   /// null when the chapter already looks fine and should be left untouched.
@@ -92,7 +100,13 @@ class ChapterLevels {
     // Never stretch by more than 1.7x (2x when forced), so screentone detail is not crushed.
     final cap = force ? 2.0 : 1.7;
     if (255 / (w - b) > cap) w = b + 255 / cap;
-    return ChapterLevels(black: b, white: w, saturation: sat > 0.15 ? 1.15 : 1.0);
+    final k = fadedness(black, white);
+    return ChapterLevels(
+      black: b * k,
+      white: 255 - (255 - w) * k,
+      saturation: sat > 0.15 ? 1 + 0.15 * k : 1.0,
+      gamma: 1 + (curveGamma - 1) * k,
+    );
   }
 
   /// A chapter is faded when its blacks never get properly black, or its paper is grey.
@@ -129,7 +143,7 @@ class ChapterLevels {
     final span = white - black;
     final xs = [for (var i = 0; i < 64; i++) i / 63];
     final target = [
-      for (final x in xs) math.pow(((x * 255 - black) / span).clamp(0.0, 1.0), curveGamma).toDouble(),
+      for (final x in xs) math.pow(((x * 255 - black) / span).clamp(0.0, 1.0), gamma).toDouble(),
     ];
     var best = double.infinity;
     var bb = 0.0, bw = 1.0;

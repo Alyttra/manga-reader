@@ -52,14 +52,23 @@ void main() {
     expect(m[0] * 190 + m[4], greaterThan(190));
   });
 
-  test('force applies a boost even to a page that looks healthy', () {
+  test('force on a healthy page changes it only slightly', () {
     final px = [for (var i = 0; i < 1000; i++) i < 100 ? 5 : (i < 200 ? 128 : 250)];
     final stats = PageStats.fromRgba(_gray(px))!;
     expect(ChapterLevels.decide([stats]), isNull);
     final forced = ChapterLevels.decide([stats], force: true)!;
-    expect(forced.white, lessThanOrEqualTo(232));
+    // Almost no stretch and almost no curve: scaled down by how faded the page measured.
+    expect(forced.white, greaterThan(245));
+    expect(forced.gamma, lessThan(1.05));
     final m = forced.matrix;
-    expect(m[0] * 200 + m[4], greaterThan(200));
+    expect(m[0] * 200 + m[4], closeTo(200, 6));
+  });
+
+  test('fadedness: 0 for a healthy page, 1 for a clearly faded one, in between for mild fading', () {
+    expect(ChapterLevels.fadedness(0, 255), 0);
+    expect(ChapterLevels.fadedness(45, 226), 1);
+    final mild = ChapterLevels.fadedness(20, 240);
+    expect(mild, inExclusiveRange(0.2, 0.9));
   });
 
   test('healthy chapter with solid black and white paper is left alone', () {
