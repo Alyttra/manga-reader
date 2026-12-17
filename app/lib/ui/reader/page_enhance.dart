@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../core/net_image.dart';
 import '../../models/models.dart';
@@ -205,6 +206,35 @@ class ChapterLevels {
     if (levelsErr <= fitErr) return levelsOnly;
     return [ColorFilter.matrix(_matrixFor(b, w)), const ColorFilter.srgbToLinearGamma()];
   }
+
+  /// The exact formula the shader applies to one colour channel (0..1) of a grey pixel:
+  /// levels stretch, then the curve. For testing, and as the single definition of the look.
+  double mapChannel(double c) => math.pow(((c * 255 - black) / (white - black)).clamp(0.0, 1.0), gamma).toDouble();
+
+  /// Uniform values for boost.frag after the size: black, white, gamma, saturation.
+  List<double> get shaderUniforms => [black / 255, white / 255, gamma, saturation];
+}
+
+/// A chapter's restoration, ready to draw: the exact shader where the engine supports it,
+/// otherwise the approximate colour filters.
+class Enhancement {
+  Enhancement(this.levels, this.shader);
+
+  final ChapterLevels levels;
+  final ui.ImageFilter? shader;
+
+  /// Only worked out (it is a search) when the shader is not available.
+  late final List<ColorFilter> fallback = levels.filters;
+
+  Widget apply(Widget child) {
+    final s = shader;
+    if (s != null) return ImageFiltered(imageFilter: s, child: child);
+    // The first filter is the innermost, so it is applied to the picture first.
+    for (final f in fallback) {
+      child = ColorFiltered(colorFilter: f, child: child);
+    }
+    return child;
+  }
 }
 
 enum _Mode { auto, on, off }
@@ -213,7 +243,7 @@ enum _Mode { auto, on, off }
 /// sampled pages decide for the whole chapter. Nothing is remembered between chapters or
 /// launches: each chapter is judged on its own, and you can override it from the reader menu.
 class PageEnhance {
-  static final Map<String, List<ColorFilter>?> _byUrl = {};
+  static final Map<String, Enhancement?> _byUrl = {};
   static final Map<String, Future<void>> _running = {};
   static final Map<String, String> _status = {};
   static final Map<String, List<PageStats>> _samples = {}; // samples per chapter, for the status text
@@ -223,7 +253,7 @@ class PageEnhance {
   static final ValueNotifier<int> changes = ValueNotifier(0);
 
   /// Filter for this page's chapter, or null (not analysed yet, or not applied).
-  static List<ColorFilter>? filterFor(String url) => _byUrl[url];
+  static Enhancement? filterFor(String url) => _byUrl[url];
 
   /// True while this chapter's pages are being altered (by auto-detect or by you).
   static bool isOn(String url) => _byUrl[url] != null;
@@ -300,7 +330,7 @@ class PageEnhance {
     }
     _samples[pages.first.url] = ok;
     final levels = ChapterLevels.decide(ok, force: force);
-    final f = levels?.filters;
+    final f = levels == null ? null : await _enhancement(levels);
     final String note;
     if (ok.isEmpty) {
       note = 'Could not read the pages to measure them';
@@ -329,6 +359,40 @@ class PageEnhance {
   /// ("unsendable object") and so every read failed. Here the closure holds only the bytes.
   static Future<PageStats?> _measure(TransferableTypedData bytes) =>
       Isolate.run(() => PageStats.fromRgba(bytes.materialize().asUint8List()));
+
+  static ui.FragmentProgram? _program;
+  static Future<void>? _programLoad;
+
+  /// Loads the shader once. Any failure just leaves [_program] null, and the colour-filter
+  /// fallback is used.
+  static Future<void> _loadProgram() => _programLoad ??= () async {
+    try {
+      if (!ui.ImageFilter.isShaderFilterSupported) return;
+      _program = await ui.FragmentProgram.fromAsset('shaders/boost.frag');
+    } catch (e) {
+      debugPrint('boost shader unavailable, using colour filters: $e');
+    }
+  }();
+
+  static Future<Enhancement> _enhancement(ChapterLevels levels) async {
+    await _loadProgram();
+    ui.ImageFilter? shader;
+    final program = _program;
+    if (program != null) {
+      try {
+        final fs = program.fragmentShader();
+        // Slots 0 and 1 are the size, which the engine fills in.
+        final u = levels.shaderUniforms;
+        for (var i = 0; i < u.length; i++) {
+          fs.setFloat(2 + i, u[i]);
+        }
+        shader = ui.ImageFilter.shader(fs);
+      } catch (e) {
+        debugPrint('boost shader failed, using colour filters: $e');
+      }
+    }
+    return Enhancement(levels, shader);
+  }
 
   static Future<PageStats?> _stats(PageRef p) async {
     final c = Completer<PageStats?>();

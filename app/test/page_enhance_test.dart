@@ -112,4 +112,18 @@ void main() {
     const levels = ChapterLevels(black: 48, white: 226, saturation: 1.0, gamma: 1.3);
     expect(levels.filters.length, 2);
   });
+
+  test('shader formula: a healthy page is returned exactly, a faded one is stretched and deepened', () {
+    final healthy = ChapterLevels.decide([
+      PageStats.fromRgba(_gray([for (var i = 0; i < 2000; i++) i < 200 ? 0 : (i < 500 ? 120 : 255)]))!,
+    ], force: true)!;
+    for (final c in [0.0, 0.1, 0.47, 0.8, 1.0]) {
+      expect(healthy.mapChannel(c), closeTo(c, 1e-9));
+    }
+    expect(healthy.shaderUniforms, [0, 1, 1, 1]);
+    const faded = ChapterLevels(black: 48, white: 226, saturation: 1.0, gamma: 1.3);
+    expect(faded.mapChannel(48 / 255), closeTo(0, 1e-9));
+    expect(faded.mapChannel(226 / 255), closeTo(1, 1e-9));
+    expect(faded.mapChannel(137 / 255), lessThan(0.5)); // plain stretch would give 0.5
+  });
 }
