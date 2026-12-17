@@ -55,6 +55,7 @@ class AppSettings {
   /// Discover and search hide titles whose saved status is Dropped / Completed (on by default).
   bool hideDropped = true;
   bool hideCompleted = true;
+  bool hideReading = true;
 
   /// Picks the sharpest, least compressed copy of each chapter (one sample page per copy, per title).
   bool autoQuality = true;
@@ -130,6 +131,7 @@ class AppSettings {
     'hasChaptersOnly': hasChaptersOnly,
     'hideDropped': hideDropped,
     'hideCompleted': hideCompleted,
+    'hideReading': hideReading,
     'autoQuality': autoQuality,
     'manualOrder': manualOrder,
     'sourceSwaps': {for (final e in sourceSwaps.entries) e.key: [e.value.$1, e.value.$2]},
@@ -175,6 +177,7 @@ class AppSettings {
     s.hasChaptersOnly = v<bool>('hasChaptersOnly') ?? s.hasChaptersOnly;
     s.hideDropped = v<bool>('hideDropped') ?? s.hideDropped;
     s.hideCompleted = v<bool>('hideCompleted') ?? s.hideCompleted;
+    s.hideReading = v<bool>('hideReading') ?? s.hideReading;
     s.autoQuality = v<bool>('autoQuality') ?? s.autoQuality;
     // Older saves: an order that differs from the default was dragged by hand.
     s.manualOrder = v<bool>('manualOrder') ?? !listEquals(s.sourceOrder, SourceRegistry.defaultOrder.where(s.sourceOrder.contains).toList());

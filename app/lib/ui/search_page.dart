@@ -542,6 +542,12 @@ class _TagSheetState extends State<TagSheet> {
           value: st.hideCompleted,
           onChanged: (v) => set(() => st.hideCompleted = v),
         ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Hide Reading titles'),
+          value: st.hideReading,
+          onChanged: (v) => set(() => st.hideReading = v),
+        ),
       ],
     );
   }
