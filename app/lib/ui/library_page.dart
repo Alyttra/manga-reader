@@ -78,7 +78,16 @@ class _LibraryPageState extends State<LibraryPage> {
     // Grouped Reading, Completed, Planning to Read, Dropped, then titles with no status (folders only).
     // Within each group, titles with unread chapters come first; the chosen sort order is kept otherwise.
     int rank(Series s) => (s.readStatus?.index ?? ReadStatus.values.length) * 2 + (s.unreadCount > 0 ? 0 : 1);
-    final ranked = [for (final s in items) (rank(s), s)];
+    // Reading titles are ordered by when they were last opened, most recent first, whatever the sort setting.
+    final readingRank = ReadStatus.reading.index * 2;
+    DateTime opened(Series s) => s.lastRead ?? s.dateAdded;
+    final reading = [for (final s in items) if (s.readStatus == ReadStatus.reading) s]
+      ..sort((a, b) => opened(b).compareTo(opened(a)));
+    final ranked = [
+      for (final s in items)
+        if (s.readStatus != ReadStatus.reading) (rank(s), s),
+      for (final s in reading) (readingRank, s),
+    ];
     return [
       for (final r in {for (final e in ranked) e.$1}.toList()..sort())
         for (final e in ranked)

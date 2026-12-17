@@ -164,12 +164,13 @@ class DiscoverModel extends ChangeNotifier {
     _visibleCache = null;
     _checkingCache = null;
     final st = LibraryStore.instance;
-    var dropped = 0, completed = 0;
+    var dropped = 0, completed = 0, reading = 0;
     for (final s in st.series.values) {
       if (s.readStatus == ReadStatus.dropped) dropped++;
       if (s.readStatus == ReadStatus.completed) completed++;
+      if (s.readStatus == ReadStatus.reading) reading++;
     }
-    final sig = Object.hash(st.settings.hideDropped, st.settings.hideCompleted, dropped, completed);
+    final sig = Object.hash(st.settings.hideDropped, st.settings.hideCompleted, st.settings.hideReading, dropped, completed, reading);
     if (sig != _hiddenSig) {
       _hiddenSig = sig;
       if (_found.isNotEmpty) notifyListeners();
@@ -331,7 +332,7 @@ class DiscoverModel extends ChangeNotifier {
   List<Shown> _computeVisible() {
     final out = <Shown>[];
     final settings = LibraryStore.instance.settings;
-    final hideSaved = settings.hideDropped || settings.hideCompleted;
+    final hideSaved = settings.hideDropped || settings.hideCompleted || settings.hideReading;
     var checking = 0;
     for (final r in _found) {
       final a = _assess(r);
@@ -339,7 +340,10 @@ class DiscoverModel extends ChangeNotifier {
       if (a.$1 != _Verdict.show) continue;
       if (hideSaved) {
         final st = LibraryStore.instance.statusOf(r.links);
-        if ((st == ReadStatus.dropped && settings.hideDropped) || (st == ReadStatus.completed && settings.hideCompleted)) continue;
+        if ((st == ReadStatus.dropped && settings.hideDropped) || (st == ReadStatus.completed && settings.hideCompleted) ||
+            (st == ReadStatus.reading && settings.hideReading)) {
+          continue;
+        }
       }
       out.add(Shown(r, a.$2, a.$3));
     }
