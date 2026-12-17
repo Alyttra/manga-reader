@@ -61,11 +61,20 @@ class PageStats {
 /// Decided once for the whole chapter, then applied as a GPU colour matrix: no pixels are
 /// touched on the CPU and nothing is re-decoded.
 class ChapterLevels {
-  const ChapterLevels({required this.black, required this.white, required this.saturation});
+  const ChapterLevels({required this.black, required this.white, required this.saturation, this.gamma = 1.3});
 
   final double black;
   final double white;
   final double saturation;
+
+  /// Strength of the mid-grey curve: 1.0 (none) for a healthy page, growing with [lostRange].
+  final double gamma;
+
+  /// The part of the full 0..255 range the artwork does not use: 0 when black is at 0 and
+  /// paper at 255 (nothing to restore), about 0.3 for a typical faded scan. One objective
+  /// measure drives everything: the stretch restores exactly this range and the mid-grey
+  /// curve is 1 + lostRange, so a healthy page comes out unchanged even when forced on.
+  static double lostRange(double darkest, double paper) => (1 - (paper - darkest) / 255).clamp(0.0, 0.5).toDouble();
 
   /// Median of the sampled pages (robust against a blank page or a dark splash page), or
   /// null when the chapter already looks fine and should be left untouched.
@@ -83,16 +92,21 @@ class ChapterLevels {
     final sat = median([for (final s in samples) s.saturation]);
     if (!force && !looksFaded(black, white)) return null;
     // Never stretch from a black point above 70 or a white point below 170 (that would be a
-    // genuinely dark or grey page, not a faded one).
+    // genuinely dark or grey page, not a faded one). The white point is the measured paper
+    // tone itself, so a page with real white paper is not stretched at all.
     final b = black.clamp(0.0, 70.0);
-    // Pull grey paper up towards white, but treat anything brighter than 245 (232 when forced
-    // on a healthy chapter) as paper already, so light screentone survives.
-    var w = white.clamp(170.0, force ? 232.0 : 245.0);
+    var w = white.clamp(170.0, 255.0);
     if (w - b < 40) return null;
     // Never stretch by more than 1.7x (2x when forced), so screentone detail is not crushed.
     final cap = force ? 2.0 : 1.7;
     if (255 / (w - b) > cap) w = b + 255 / cap;
-    return ChapterLevels(black: b, white: w, saturation: sat > 0.15 ? 1.15 : 1.0);
+    final lost = lostRange(black, white);
+    return ChapterLevels(
+      black: b,
+      white: w,
+      saturation: sat > 0.15 ? 1 + math.min(0.15, lost / 2) : 1.0,
+      gamma: 1 + lost,
+    );
   }
 
   /// A chapter is faded when its blacks never get properly black, or its paper is grey.
@@ -129,7 +143,7 @@ class ChapterLevels {
     final span = white - black;
     final xs = [for (var i = 0; i < 64; i++) i / 63];
     final target = [
-      for (final x in xs) math.pow(((x * 255 - black) / span).clamp(0.0, 1.0), curveGamma).toDouble(),
+      for (final x in xs) math.pow(((x * 255 - black) / span).clamp(0.0, 1.0), gamma).toDouble(),
     ];
     var best = double.infinity;
     var bb = 0.0, bw = 1.0;
