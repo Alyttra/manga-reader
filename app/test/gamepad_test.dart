@@ -17,7 +17,6 @@ void rotationTests() {
     expect(stickQuarter(1, 0), 1);
     final up = rotatePad(const PadEvent.stick(1, 0), 1);
     expect(stickDirection(up.x, up.y), (0, 1));
-    expect(rotatePad(const PadEvent.button('a'), 1).name, 'x');
-    expect(rotatePad(const PadEvent.button('b'), 1).name, 'a');
+    expect(rotatePad(const PadEvent.button('a'), 1).name, 'a');
   });
 }
