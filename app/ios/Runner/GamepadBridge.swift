@@ -15,6 +15,7 @@ final class GamepadBridge: NSObject, FlutterStreamHandler {
 
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
     sink = events
+    attached.removeAll()
     let nc = NotificationCenter.default
     nc.addObserver(self, selector: #selector(connected(_:)), name: .GCControllerDidConnect, object: nil)
     GCController.shouldMonitorBackgroundEvents = false
@@ -36,35 +37,37 @@ final class GamepadBridge: NSObject, FlutterStreamHandler {
     DispatchQueue.main.async { self.sink?(m) }
   }
 
+  private static let aliases: [String: String] = [
+    "Button A": "a", "Button B": "b", "Button X": "x", "Button Y": "y",
+    "Left Shoulder": "l", "Right Shoulder": "r", "Button Menu": "menu",
+  ]
+
+  private var attached = Set<ObjectIdentifier>()
+
+  /// Listens to every button and stick the controller reports, whichever profile it uses
+  /// (a single Joy-Con may show up as a micro gamepad), so nothing is missed.
   private func attach(_ c: GCController) {
-    func button(_ b: GCControllerButtonInput?, _ name: String) {
-      b?.pressedChangedHandler = { [weak self] _, _, pressed in
+    guard attached.insert(ObjectIdentifier(c)).inserted else { return }
+    let profile = c.physicalInputProfile
+    let names = profile.buttons.keys.sorted() + profile.dpads.keys.sorted()
+    send(["t": "info", "text": "\(c.vendorName ?? "Controller"): \(names.joined(separator: ", "))"])
+    for (key, b) in profile.buttons {
+      let name = GamepadBridge.aliases[key] ?? key.lowercased()
+      b.pressedChangedHandler = { [weak self] _, _, pressed in
         if pressed { self?.send(["t": "button", "name": name]) }
       }
     }
-    if let g = c.extendedGamepad {
-      button(g.buttonA, "a"); button(g.buttonB, "b"); button(g.buttonX, "x"); button(g.buttonY, "y")
-      button(g.leftShoulder, "l"); button(g.rightShoulder, "r")
-      button(g.buttonMenu, "menu")
-      button(g.dpad.up, "up"); button(g.dpad.down, "down"); button(g.dpad.left, "left"); button(g.dpad.right, "right")
-      var last: (Float, Float) = (0, 0)
-      let report: () -> Void = { [weak self, weak g] in
-        guard let g = g else { return }
-        // A single Joy-Con reports its stick as the left stick; with two sticks, the larger push wins.
-        let l = g.leftThumbstick, r = g.rightThumbstick
-        let useL = abs(l.xAxis.value) + abs(l.yAxis.value) >= abs(r.xAxis.value) + abs(r.yAxis.value)
-        let x = useL ? l.xAxis.value : r.xAxis.value, y = useL ? l.yAxis.value : r.yAxis.value
-        if x == last.0 && y == last.1 { return }
-        last = (x, y)
-        self?.send(["t": "stick", "x": Double(x), "y": Double(y)])
+    var last: (Float, Float) = (0, 0)
+    let report: () -> Void = { [weak self] in
+      // The stick with the biggest push wins (a Joy-Con has one; a Pro Controller has two).
+      var best: (Float, Float) = (0, 0)
+      for (_, d) in profile.dpads where abs(d.xAxis.value) + abs(d.yAxis.value) > abs(best.0) + abs(best.1) {
+        best = (d.xAxis.value, d.yAxis.value)
       }
-      g.leftThumbstick.valueChangedHandler = { _, _, _ in report() }
-      g.rightThumbstick.valueChangedHandler = { _, _, _ in report() }
-    } else if let g = c.microGamepad {
-      button(g.buttonA, "a"); button(g.buttonX, "x"); button(g.buttonMenu, "menu")
-      g.dpad.valueChangedHandler = { [weak self] _, x, y in
-        self?.send(["t": "stick", "x": Double(x), "y": Double(y)])
-      }
+      if best == last { return }
+      last = best
+      self?.send(["t": "stick", "x": Double(best.0), "y": Double(best.1)])
     }
+    for (_, d) in profile.dpads { d.valueChangedHandler = { _, _, _ in report() } }
   }
 }

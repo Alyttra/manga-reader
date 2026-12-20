@@ -14,6 +14,7 @@ class ControllerPage extends StatefulWidget {
 
 class _ControllerPageState extends State<ControllerPage> {
   StreamSubscription<PadEvent>? _sub;
+  String _controller = 'No controller seen yet.';
   int _step = 0; // 0 stick up, 1 next-page buttons, 2 previous-page buttons, 3 done
   final _next = <String>{}, _prev = <String>{};
   String _last = 'Nothing yet. Pair the controller in iPad Settings › Bluetooth, then press a button.';
@@ -30,7 +31,9 @@ class _ControllerPageState extends State<ControllerPage> {
     super.initState();
     _sub = Gamepad.rawEvents.listen((e) {
       if (!mounted) return;
-      if (e.isStick) {
+      if (e.info != null) {
+        _controller = e.info!;
+      } else if (e.isStick) {
         _last = 'Stick: x ${e.x.toStringAsFixed(2)}, y ${e.y.toStringAsFixed(2)}';
         final q = stickQuarter(e.x, e.y, threshold: 0.8);
         if (_step == 0 && q != null) {
@@ -40,7 +43,7 @@ class _ControllerPageState extends State<ControllerPage> {
       } else {
         _last = 'Button: ${e.name}';
         final n = e.name!;
-        if (n != 'menu') {
+        if (n != 'menu' && n != 'button menu') {
           if (_step == 1) _next.add(n);
           if (_step == 2 && !_next.contains(n)) _prev.add(n);
         }
@@ -67,6 +70,8 @@ class _ControllerPageState extends State<ControllerPage> {
           Text(_prompts[_step], style: const TextStyle(fontSize: 16)),
           const SizedBox(height: 16),
           Text('Last input: $_last'),
+          const SizedBox(height: 8),
+          Text('Controller: $_controller', style: const TextStyle(fontSize: 12)),
           const SizedBox(height: 16),
           if (_step == 1 || _step == 2) ...[
             Text('Chosen: ${(_step == 1 ? _next : _prev).isEmpty ? 'none yet' : (_step == 1 ? _next : _prev).join(', ')}'),

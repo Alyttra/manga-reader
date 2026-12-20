@@ -6,8 +6,12 @@ import 'kv.dart';
 
 /// One game controller event (iOS only; the native side is `GamepadBridge.swift`).
 class PadEvent {
-  const PadEvent.button(this.name) : x = 0, y = 0;
-  const PadEvent.stick(this.x, this.y) : name = null;
+  const PadEvent.button(this.name) : x = 0, y = 0, info = null;
+  const PadEvent.stick(this.x, this.y) : name = null, info = null;
+  const PadEvent.info(this.info) : name = null, x = 0, y = 0;
+
+  /// Set for a controller-connected note listing the inputs it has.
+  final String? info;
 
   /// Set for a button press: a, b, x, y, l, r, menu, up, down, left, right.
   final String? name;
@@ -15,7 +19,7 @@ class PadEvent {
   /// Stick position for a stick event, -1..1; y is positive when pushed up.
   final double x, y;
 
-  bool get isStick => name == null;
+  bool get isStick => name == null && info == null;
 }
 
 /// Turns a stick position into a direction, with a dead zone so a resting stick does nothing.
@@ -69,6 +73,7 @@ class Gamepad {
   /// Controller events as the controller reports them; silent without the native bridge.
   static Stream<PadEvent> get rawEvents => _channel.receiveBroadcastStream().map((e) {
         final m = Map<Object?, Object?>.from(e as Map);
+        if (m['t'] == 'info') return PadEvent.info(m['text'] as String);
         if (m['t'] == 'stick') return PadEvent.stick((m['x'] as num).toDouble(), (m['y'] as num).toDouble());
         return PadEvent.button(m['name'] as String);
       }).handleError((_) {});
