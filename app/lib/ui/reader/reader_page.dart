@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/gamepad.dart';
 import '../../core/http.dart';
 import '../../core/image_store.dart';
 import '../../core/net_image.dart';
@@ -87,7 +89,7 @@ class ReaderPage extends StatefulWidget {
   State<ReaderPage> createState() => _ReaderPageState();
 }
 
-class _ReaderPageState extends State<ReaderPage> {
+class _ReaderPageState extends State<ReaderPage> with SingleTickerProviderStateMixin {
   final store = LibraryStore.instance;
   late List<MergedChapter> _chapters = widget.chapters;
   late final Series? _series = store.series[widget.seriesId];
@@ -132,6 +134,8 @@ class _ReaderPageState extends State<ReaderPage> {
     _claimResources();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _scroll.addListener(_onStripScroll);
+    _padSub = Gamepad.events.listen(_onPad);
+    _padTicker = Ticker(_onPadTick);
     _loadStart();
   }
 
@@ -149,6 +153,9 @@ class _ReaderPageState extends State<ReaderPage> {
 
   @override
   void dispose() {
+    _padSub?.cancel();
+    _padTicker?.stop();
+    _padTicker?.dispose();
     // Hand back a clean cache once the last reader closes; covers decode again from disk,
     // off the UI thread. (Switching chapter opens a new reader before the old one closes.)
     if (--ImageStore.instance.readers <= 0) {
@@ -595,6 +602,76 @@ class _ReaderPageState extends State<ReaderPage> {
         transitionDuration: Duration.zero,
       ),
     );
+  }
+
+  // ---- game controller (single Joy-Con, Pro Controller, ...) ----
+
+  StreamSubscription<PadEvent>? _padSub;
+  Ticker? _padTicker;
+  Duration _padLast = Duration.zero;
+  double _padY = 0;
+  (int, int) _padDir = (0, 0);
+
+  /// Turn one page (swipe mode) or most of a screen (long strip).
+  void _padTurn(bool forward) {
+    if (_strip) {
+      if (!_scroll.hasClients) return;
+      final pos = _scroll.position;
+      final step = pos.viewportDimension * 0.85 * (forward ? 1 : -1);
+      _scroll.animateTo((pos.pixels + step).clamp(pos.minScrollExtent, pos.maxScrollExtent),
+          duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+    } else {
+      final p = _pager;
+      if (p == null || !p.hasClients) return;
+      p.animateToPage((_current + (forward ? 1 : -1)).clamp(0, _all.length - 1),
+          duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+    }
+  }
+
+  void _onPad(PadEvent e) {
+    if (!mounted) return;
+    if (!e.isStick) {
+      switch (e.name) {
+        case 'a' || 'r' || 'down':
+          _padTurn(true);
+        case 'b' || 'l' || 'up':
+          _padTurn(false);
+        case 'right':
+          _padTurn(!_rtl);
+        case 'left':
+          _padTurn(_rtl);
+        case 'x' || 'menu':
+          setState(() => _controls = !_controls);
+      }
+      return;
+    }
+    if (_strip) {
+      // Hold the stick to scroll; speed follows how far it is pushed.
+      final y = e.y.abs() < 0.15 ? 0.0 : e.y;
+      _padY = y;
+      final t = _padTicker!;
+      if (y != 0 && !t.isActive) {
+        _padLast = Duration.zero;
+        t.start();
+      } else if (y == 0 && t.isActive) {
+        t.stop();
+      }
+    }
+    // Flick the stick to turn a page; it must return to centre before it turns again.
+    final d = stickDirection(e.x, e.y);
+    if (d == _padDir) return;
+    _padDir = d;
+    if (_strip || d == (0, 0)) return;
+    _padTurn(d.$1 != 0 ? (d.$1 > 0) != _rtl : d.$2 < 0);
+  }
+
+  void _onPadTick(Duration t) {
+    final dt = _padLast == Duration.zero ? 0.016 : (t - _padLast).inMicroseconds / 1e6;
+    _padLast = t;
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final v = _padY.abs() * _padY * pos.viewportDimension * 1.6; // px/s, eased
+    pos.jumpTo((pos.pixels - v * dt).clamp(pos.minScrollExtent, pos.maxScrollExtent));
   }
 
   void _goNext() {
