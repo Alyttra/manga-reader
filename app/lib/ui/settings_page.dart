@@ -5,6 +5,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../core/gamepad.dart';
 import '../core/http.dart';
 import '../core/image_store.dart';
 import '../models/models.dart';
@@ -14,6 +15,7 @@ import '../services/library_store.dart';
 import '../sources/source.dart';
 import 'settings/account_page.dart';
 import 'settings/backup_page.dart';
+import 'settings/controller_page.dart';
 import 'settings/feedback_page.dart';
 import 'settings/manual_import_page.dart';
 import 'widgets.dart';
@@ -162,6 +164,12 @@ class _SettingsPageState extends State<SettingsPage> {
               ListTile(
                 title: Text(st.downloadAhead == 0 ? 'Download ahead: off' : 'Download ${st.downloadAhead} chapters ahead'),
                 trailing: _stepper(st.downloadAhead, 0, 10, (v) => _set((s) => s.downloadAhead = v)),
+              ),
+              ListTile(
+                title: const Text('Controller'),
+                subtitle: const Text('Calibrate a Joy-Con for how you hold it'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ControllerPage())),
               ),
               _footer(
                 'Each title remembers scroll or swipe on its own. Manhwa, manhua and webtoons start in vertical scroll; manga start in swipe. Press and hold while reading to show the controls.',
