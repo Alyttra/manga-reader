@@ -631,11 +631,9 @@ class _ReaderPageState extends State<ReaderPage> with SingleTickerProviderStateM
   void _onPad(PadEvent e) {
     if (!mounted) return;
     if (!e.isStick) {
+      if (padForwardButtons.contains(e.name)) return _padTurn(true);
+      if (padBackButtons.contains(e.name)) return _padTurn(false);
       switch (e.name) {
-        case 'a' || 'b' || 'down':
-          _padTurn(true);
-        case 'x' || 'y' || 'up':
-          _padTurn(false);
         case 'right':
           _padTurn(!_rtl);
         case 'left':

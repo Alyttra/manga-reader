@@ -40,21 +40,27 @@ int? stickQuarter(double x, double y, {double threshold = 0.6}) => switch (stick
       _ => null,
     };
 
-/// Face buttons clockwise from the top of the diamond.
-const _diamond = ['x', 'a', 'b', 'y'];
+/// Buttons the user picked in calibration (raw names as the controller reports them).
+/// A single Joy-Con swaps its layout, so these are learned, not assumed. Several can be bound.
+Set<String> _buttons(String key, List<String> fallback) {
+  final v = KV.get<List>(key);
+  return v == null ? fallback.toSet() : v.map((e) => '$e').toSet();
+}
 
+Set<String> get padForwardButtons => _buttons('padForwardList', ['a']);
+Set<String> get padBackButtons => _buttons('padBackList', ['b']);
+set padForwardButtons(Set<String> v) => KV.set('padForwardList', v.toList());
+set padBackButtons(Set<String> v) => KV.set('padBackList', v.toList());
+
+/// Turns a stick event by [r] clockwise quarter turns undone; buttons pass through.
 PadEvent rotatePad(PadEvent e, int r) {
-  if (r == 0) return e;
-  if (e.isStick) {
-    var x = e.x, y = e.y;
-    for (var i = 0; i < r; i++) {
-      // undo one clockwise quarter turn
-      (x, y) = (-y, x);
-    }
-    return PadEvent.stick(x, y);
+  if (!e.isStick || r == 0) return e;
+  var x = e.x, y = e.y;
+  for (var i = 0; i < r; i++) {
+    // undo one clockwise quarter turn
+    (x, y) = (-y, x);
   }
-  final i = _diamond.indexOf(e.name!);
-  return i < 0 ? e : PadEvent.button(_diamond[(i - r) % 4]);
+  return PadEvent.stick(x, y);
 }
 
 class Gamepad {
@@ -67,6 +73,6 @@ class Gamepad {
         return PadEvent.button(m['name'] as String);
       }).handleError((_) {});
 
-  /// Events turned by the calibrated rotation, so "up" is up the way you hold it.
+  /// Stick turned by the calibrated rotation, so "up" is up the way you hold it.
   static Stream<PadEvent> get events => rawEvents.map((e) => rotatePad(e, padRotation));
 }
