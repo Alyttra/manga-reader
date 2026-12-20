@@ -632,9 +632,9 @@ class _ReaderPageState extends State<ReaderPage> with SingleTickerProviderStateM
     if (!mounted) return;
     if (!e.isStick) {
       switch (e.name) {
-        case 'a' || 'b' || 'r' || 'down':
+        case 'a' || 'b' || 'down':
           _padTurn(true);
-        case 'x' || 'y' || 'l' || 'up':
+        case 'x' || 'y' || 'up':
           _padTurn(false);
         case 'right':
           _padTurn(!_rtl);

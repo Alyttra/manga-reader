@@ -55,7 +55,7 @@ class _ControllerPageState extends State<ControllerPage> {
           const SizedBox(height: 16),
           OutlinedButton(onPressed: () => setState(() { padRotation = 0; _done = 'Reset.'; }), child: const Text('Reset')),
           const SizedBox(height: 16),
-          const Text('In the reader: the bottom button or R goes forward, the top button or L goes back, the stick flicks pages (or scrolls in Scroll mode), and the menu button shows the controls.'),
+          const Text('In the reader: the bottom or right button goes forward, the top or left button goes back, the stick flicks pages (or scrolls in Scroll mode), and the menu button shows the controls.'),
         ],
       ),
     );
