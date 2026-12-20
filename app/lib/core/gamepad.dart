@@ -41,11 +41,16 @@ int? stickQuarter(double x, double y, {double threshold = 0.6}) => switch (stick
     };
 
 /// Buttons the user picked in calibration (raw names as the controller reports them).
-/// A single Joy-Con swaps its layout, so these are learned, not assumed.
-String get padForwardButton => KV.get<String>('padForward') ?? 'a';
-String get padBackButton => KV.get<String>('padBack') ?? 'b';
-set padForwardButton(String v) => KV.set('padForward', v);
-set padBackButton(String v) => KV.set('padBack', v);
+/// A single Joy-Con swaps its layout, so these are learned, not assumed. Several can be bound.
+Set<String> _buttons(String key, List<String> fallback) {
+  final v = KV.get<List>(key);
+  return v == null ? fallback.toSet() : v.map((e) => '$e').toSet();
+}
+
+Set<String> get padForwardButtons => _buttons('padForwardList', ['a']);
+Set<String> get padBackButtons => _buttons('padBackList', ['b']);
+set padForwardButtons(Set<String> v) => KV.set('padForwardList', v.toList());
+set padBackButtons(Set<String> v) => KV.set('padBackList', v.toList());
 
 /// Turns a stick event by [r] clockwise quarter turns undone; buttons pass through.
 PadEvent rotatePad(PadEvent e, int r) {

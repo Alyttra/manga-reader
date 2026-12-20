@@ -14,13 +14,14 @@ class ControllerPage extends StatefulWidget {
 
 class _ControllerPageState extends State<ControllerPage> {
   StreamSubscription<PadEvent>? _sub;
-  int _step = 0; // 0 stick up, 1 next-page button, 2 previous-page button, 3 done
+  int _step = 0; // 0 stick up, 1 next-page buttons, 2 previous-page buttons, 3 done
+  final _next = <String>{}, _prev = <String>{};
   String _last = 'Nothing yet. Pair the controller in iPad Settings › Bluetooth, then press a button.';
 
   static const _prompts = [
     'Hold the Joy-Con the way you read, then push the stick firmly toward the top of the screen.',
-    'Press the button you want for NEXT page.',
-    'Press the button you want for PREVIOUS page.',
+    'Press every button you want for NEXT page, then tap Done.',
+    'Press every button you want for PREVIOUS page, then tap Done.',
     'All set. Try them in the reader.',
   ];
 
@@ -38,12 +39,10 @@ class _ControllerPageState extends State<ControllerPage> {
         }
       } else {
         _last = 'Button: ${e.name}';
-        if (_step == 1 && e.name != 'menu') {
-          padForwardButton = e.name!;
-          _step = 2;
-        } else if (_step == 2 && e.name != 'menu' && e.name != padForwardButton) {
-          padBackButton = e.name!;
-          _step = 3;
+        final n = e.name!;
+        if (n != 'menu') {
+          if (_step == 1) _next.add(n);
+          if (_step == 2 && !_next.contains(n)) _prev.add(n);
         }
       }
       setState(() {});
@@ -69,7 +68,26 @@ class _ControllerPageState extends State<ControllerPage> {
           const SizedBox(height: 16),
           Text('Last input: $_last'),
           const SizedBox(height: 16),
-          OutlinedButton(onPressed: () => setState(() => _step = 0), child: const Text('Start over')),
+          if (_step == 1 || _step == 2) ...[
+            Text('Chosen: ${(_step == 1 ? _next : _prev).isEmpty ? 'none yet' : (_step == 1 ? _next : _prev).join(', ')}'),
+            const SizedBox(height: 8),
+            FilledButton(
+              onPressed: (_step == 1 ? _next : _prev).isEmpty
+                  ? null
+                  : () => setState(() {
+                        if (_step == 1) {
+                          padForwardButtons = Set.of(_next);
+                          _step = 2;
+                        } else {
+                          padBackButtons = Set.of(_prev);
+                          _step = 3;
+                        }
+                      }),
+              child: const Text('Done'),
+            ),
+            const SizedBox(height: 16),
+          ],
+          OutlinedButton(onPressed: () => setState(() { _step = 0; _next.clear(); _prev.clear(); }), child: const Text('Start over')),
           const SizedBox(height: 16),
           const Text('In the reader: the stick flicks pages (or scrolls in Scroll mode), and the menu button shows the controls.'),
         ],
