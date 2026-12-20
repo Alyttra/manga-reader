@@ -5,7 +5,6 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
-import '../core/gamepad.dart';
 import '../core/http.dart';
 import '../core/image_store.dart';
 import '../models/models.dart';
