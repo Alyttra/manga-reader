@@ -54,7 +54,7 @@ A quick tour of what the app does, with the parts that are different from other 
 
 ## Downloads
 
-- Download a chapter, the next 10, or **Download unread** (every unread chapter plus your two most recent read chapters, handy for trips) from a title's page, and read it offline. Tap **Select** above the chapter list (or long-press a chapter, then Select chapters) to tick many chapters: tap to toggle, long-press to select a whole range, use the All / Unread / Not downloaded / Downloaded / Read chips, then Download or Delete them in one go. Manually downloaded chapters stay until you delete them in the Downloads tab.
+- Download a chapter, the next 10, or **Download unread** (every unread chapter plus your two most recent read chapters, handy for trips. Those, like download-ahead chapters, are cleaned up automatically: a read one is deleted 3 days after it was downloaded or read (whichever is later), or after 1 day once you're fully caught up. Chapters you pick with Select or download one at a time are kept until you delete them. In Settings › Downloads, **Delete read** (top right, or per title) removes read downloads but keeps the 2 latest read chapters of each title) from a title's page, and read it offline. Tap **Select** above the chapter list (or long-press a chapter, then Select chapters) to tick many chapters: tap to toggle, long-press to select a whole range, use the All / Unread / Not downloaded / Downloaded / Read chips, then Download or Delete them in one go. Manually downloaded chapters stay until you delete them in the Downloads tab.
 - The page cache is separate and can be cleared in Settings.
 
 ## Account, sync and backups

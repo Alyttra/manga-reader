@@ -519,7 +519,24 @@ class DownloadsPage extends StatelessWidget {
         final ids = downloads.downloaded.entries.where((e) => e.value.isNotEmpty).map((e) => e.key).toList()
           ..sort((a, b) => (downloads.titles[a] ?? a).compareTo(downloads.titles[b] ?? b));
         return Scaffold(
-          appBar: AppBar(title: const Text('Downloads')),
+          appBar: AppBar(
+            title: const Text('Downloads'),
+            actions: [
+              TextButton(
+                onPressed: () async {
+                  final n = [for (final id in ids) ...downloads.readDeletable(store, id)].length;
+                  if (n == 0) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No read chapters to delete (the 2 latest read are kept).')));
+                    return;
+                  }
+                  if (await confirm(context, 'Delete $n read chapters?', message: 'The 2 latest read chapters of each title are kept for context.', action: 'Delete read', destructive: true)) {
+                    downloads.deleteRead(store);
+                  }
+                },
+                child: const Text('Delete read'),
+              ),
+            ],
+          ),
           body: ListView(
             children: [
               if (downloads.queue.isNotEmpty)
@@ -556,6 +573,16 @@ class DownloadsPage extends StatelessWidget {
                       Expanded(
                         child: Text(store.series[id]?.title ?? downloads.titles[id] ?? id, style: const TextStyle(fontWeight: FontWeight.w600)),
                       ),
+                      if (downloads.readDeletable(store, id).isNotEmpty)
+                        TextButton(
+                          onPressed: () async {
+                            final n = downloads.readDeletable(store, id).length;
+                            if (await confirm(context, 'Delete $n read chapters?', message: 'The 2 latest read chapters are kept for context.', action: 'Delete read', destructive: true)) {
+                              downloads.deleteRead(store, seriesId: id);
+                            }
+                          },
+                          child: const Text('Delete read'),
+                        ),
                       TextButton(
                         onPressed: () async {
                           if (await confirm(context, 'Delete all downloads of this title?', action: 'Delete all', destructive: true)) {

@@ -46,6 +46,7 @@ Future<void> main() async {
   );
   await DownloadManager.instance.init();
   Backup.start();
+  DownloadManager.instance.sweep(LibraryStore.instance);
   Sync.instance.start();
   runApp(const MioApp());
 }
@@ -103,6 +104,7 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       LibraryUpdater.instance.checkIfStale();
+      DownloadManager.instance.sweep(LibraryStore.instance);
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
       LibraryStore.instance.save();
       HistoryStore.instance.save();

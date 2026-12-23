@@ -440,7 +440,7 @@ class _SeriesPageState extends State<SeriesPage> {
       return Text('Nothing unread to download. Use Select to pick chapters.', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.outline));
     }
     return OutlinedButton.icon(
-      onPressed: () => downloads.enqueue(s, todo),
+      onPressed: () => downloads.enqueue(s, todo, auto: true),
       icon: const Icon(Icons.download),
       label: Text('Download unread (${todo.length} chapters)'),
     );
