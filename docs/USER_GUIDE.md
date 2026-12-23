@@ -54,7 +54,7 @@ A quick tour of what the app does, with the parts that are different from other 
 
 ## Downloads
 
-- Download a chapter, the next 10, or everything from a title's page, and read it offline. Manually downloaded chapters stay until you delete them in the Downloads tab.
+- Download a chapter, the next 10, or **Download unread** (every unread chapter plus the one you're on and the one before it) from a title's page, and read it offline. Tap **Select** above the chapter list (or long-press a chapter, then Select chapters) to tick many chapters: tap to toggle, long-press to select a whole range, use the All / Unread / Not downloaded / Downloaded / Read chips, then Download or Delete them in one go. Manually downloaded chapters stay until you delete them in the Downloads tab.
 - The page cache is separate and can be cleared in Settings.
 
 ## Account, sync and backups
