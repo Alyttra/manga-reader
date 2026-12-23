@@ -446,13 +446,15 @@ class _SeriesPageState extends State<SeriesPage> {
     );
   }
 
-  /// Every unread chapter, plus the chapter you are on and the one before it, minus what is saved.
+  /// Every unread chapter, plus the two most recent read ones for context, minus what is saved.
   List<MergedChapter> _unreadToDownload(Series s, List<MergedChapter> chapters) {
-    final key = s.lastChapterKey;
-    final cur = key == null ? -1 : chapters.indexWhere((c) => c.matchesKey(key));
+    final context = <int>{};
+    for (var i = chapters.length - 1; i >= 0 && context.length < 2; i--) {
+      if (s.isRead(chapters[i])) context.add(i);
+    }
     return [
       for (var i = 0; i < chapters.length; i++)
-        if ((!s.isRead(chapters[i]) || (cur >= 0 && (i == cur || i == cur - 1))) && !downloads.isDownloaded(s.id, chapters[i].key)) chapters[i],
+        if ((!s.isRead(chapters[i]) || context.contains(i)) && !downloads.isDownloaded(s.id, chapters[i].key)) chapters[i],
     ];
   }
 
