@@ -188,6 +188,9 @@ class DownloadJob {
 
 /// Saves chapters for offline reading in Documents/Downloads (the same layout the Swift app
 /// used, so its downloads carry over).
+/// Pages of one chapter fetched at the same time (the image worker caps all downloads at 5).
+const _pagesInParallel = 4;
+
 class DownloadManager extends ChangeNotifier {
   DownloadManager._();
   static final instance = DownloadManager._();
@@ -351,34 +354,50 @@ class DownloadManager extends ChangeNotifier {
     await File('${target.parent.path}/series.json').writeAsString(jsonEncode({'id': j.seriesId, 'title': j.seriesTitle}));
     j.total = pages.length;
     notifyListeners();
-    for (var i = 0; i < pages.length; i++) {
-      if (!queue.contains(j)) return; // cancelled
-      final page = pages[i];
-      final path = Uri.parse(page.url).path.toLowerCase();
-      final dot = path.lastIndexOf('.');
-      final ext = dot >= 0 && const ['jpg', 'jpeg', 'png', 'webp', 'gif'].contains(path.substring(dot + 1))
-          ? path.substring(dot + 1)
-          : 'jpg';
-      final dest = '${target.path}/${(i + 1).toString().padLeft(4, '0')}.$ext';
-      Object? lastError;
-      var saved = false;
-      for (var attempt = 0; attempt < 3 && !saved; attempt++) {
-        try {
-          // Downloaded on the image worker thread (never the one that draws the screen) and
-          // copied natively, so a download in progress can't be felt as scroll lag. A page the
-          // reader already fetched is simply copied from the cache.
-          final cached = await ImageStore.instance.file(page.url, headers: page.headers);
-          await File(cached).copy(dest);
-          saved = true;
-        } catch (e) {
-          lastError = e;
-          await Future.delayed(Duration(seconds: attempt + 1));
+    // Several pages at once: the image worker handles 5 downloads in parallel, but fetching them
+    // one after another left it mostly idle. Nothing here touches the UI isolate, and the reader
+    // still gets priority because the worker serves the newest request first.
+    var next = 0;
+    Object? failure;
+    Future<void> lane() async {
+      while (failure == null && queue.contains(j)) {
+        final i = next++;
+        if (i >= pages.length) return;
+        final page = pages[i];
+        final path = Uri.parse(page.url).path.toLowerCase();
+        final dot = path.lastIndexOf('.');
+        final ext = dot >= 0 && const ['jpg', 'jpeg', 'png', 'webp', 'gif'].contains(path.substring(dot + 1))
+            ? path.substring(dot + 1)
+            : 'jpg';
+        final dest = '${target.path}/${(i + 1).toString().padLeft(4, '0')}.$ext';
+        Object? lastError;
+        var saved = false;
+        for (var attempt = 0; attempt < 3 && !saved; attempt++) {
+          try {
+            // Downloaded on the image worker thread (never the one that draws the screen) and
+            // copied natively, so a download in progress can't be felt as scroll lag. A page the
+            // reader already fetched is simply copied from the cache.
+            final cached = await ImageStore.instance.file(page.url, headers: page.headers);
+            await File(cached).copy(dest);
+            saved = true;
+          } catch (e) {
+            lastError = e;
+            await Future.delayed(Duration(seconds: attempt + 1));
+          }
         }
+        if (!saved) {
+          failure ??= lastError ?? SourceError('An image could not be read.');
+          return;
+        }
+        j.done++;
+        notifyListeners();
       }
-      if (!saved) throw lastError ?? SourceError('An image could not be read.');
-      j.done = i + 1;
-      notifyListeners();
     }
+
+    j.done = 0;
+    await Future.wait([for (var k = 0; k < _pagesInParallel; k++) lane()]);
+    if (!queue.contains(j)) return; // cancelled
+    if (failure != null) throw failure!;
     if (j.auto) await File('${target.path}/.auto').writeAsString('1');
     if (j.auto) (autoKeys[j.seriesId] ??= {}).add(j.chapter.key);
     await File('${target.path}/.complete').writeAsString(j.chapter.key);
