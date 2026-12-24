@@ -265,15 +265,28 @@ class ChapterMerger {
       for (final b in byBase.entries) {
         final base = b.key;
         if (whole[id]?.contains(base) ?? false) continue;
-        final parts = b.value..sort((a, c) => a.number!.compareTo(c.number!));
+        final all = b.value..sort((a, c) => a.number!.compareTo(c.number!));
+        // Must start .1, .2, … .k with k ≥ 2: a lone 10.5 is an extra, not half of 10. A stray
+        // 10.5 next to 10.1 + 10.2 stays a chapter of its own.
+        final present = {for (final p in all) _part(p.number!)!};
+        var k = 0;
+        while (present.contains(k + 1)) {
+          k++;
+        }
+        if (k < 2) continue;
+        final parts = [for (final p in all) if (_part(p.number!)! <= k) p];
         final numbers = {for (final p in parts) _part(p.number!)!};
-        // Must be exactly .1, .2, … .k with k ≥ 2: a lone 10.5 is an extra, not half of 10.
-        if (numbers.length < 2 || !List.generate(numbers.length, (i) => i + 1).every(numbers.contains)) continue;
         final otherHasWhole = sources.any((o) => o != id && (whole[o]?.contains(base) ?? false));
         if (!otherHasWhole) continue;
-        // If another site also lists one of these parts on its own, the parts are real chapters.
+        // If another site lists the whole chapter AND these parts on their own, the parts are
+        // real chapters there. Sites that only split it (like this one) don't count.
         final partKeys = {for (final p in parts) p.groupKey};
-        if (sources.any((o) => o != id && (keysBySource[o]?.any(partKeys.contains) ?? false))) continue;
+        if (sources.any((o) =>
+            o != id &&
+            (whole[o]?.contains(base) ?? false) &&
+            (keysBySource[o]?.any(partKeys.contains) ?? false))) {
+          continue;
+        }
 
         // One copy per group, so two groups' 10.1 + 10.2 become two joined copies.
         final byGroup = <String?, List<_Entry>>{};
@@ -339,6 +352,9 @@ class ChapterMerger {
     for (final g in groups.entries) {
       final list = g.value;
       if (list.map((e) => e.c.source).toSet().length < 2) continue;
+      // 16.5 on two sites is the same bonus chapter even when only one calls it an extra.
+      final n = list.map((e) => e.number).whereType<double>().firstOrNull;
+      if (n != null && n != n.roundToDouble()) continue;
       final extras = list.where((e) => _isExtra(e.c)).toList();
       if (extras.isEmpty || extras.length == list.length) continue;
       // Only when a whole site disagrees; one group's odd title on the same site isn't enough.
