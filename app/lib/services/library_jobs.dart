@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -355,6 +356,22 @@ class DownloadManager extends ChangeNotifier {
     return count;
   }
 
+  /// Bytes used by all downloads (counted on a background isolate).
+  Future<int> diskUsage() async {
+    final root = _root.path;
+    try {
+      return await Isolate.run(() {
+        var total = 0;
+        for (final f in Directory(root).listSync(recursive: true)) {
+          if (f is File) total += f.lengthSync();
+        }
+        return total;
+      });
+    } catch (_) {
+      return 0;
+    }
+  }
+
   Future<void> delete(String seriesId, String key) async {
     autoKeys[seriesId]?.remove(key);
     try {
@@ -420,6 +437,8 @@ class DownloadManager extends ChangeNotifier {
           // reader already fetched is simply copied from the cache.
           final cached = await ImageStore.instance.file(page.url, headers: page.headers);
           await File(cached).copy(dest);
+          // The Downloads copy is the one the reader uses; keeping the cache copy too doubles the space.
+          await ImageStore.instance.drop(page.url);
           saved = true;
         } catch (e) {
           lastError = e;

@@ -28,6 +28,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   final store = LibraryStore.instance;
   int? _cacheBytes;
+  int? _downloadBytes;
   String _version = '';
 
   static const _languages = [
@@ -39,6 +40,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     ImageStore.instance.diskUsage().then((b) => mounted ? setState(() => _cacheBytes = b) : null);
+    DownloadManager.instance.diskUsage().then((b) => mounted ? setState(() => _downloadBytes = b) : null);
     PackageInfo.fromPlatform().then((p) => mounted ? setState(() => _version = '${p.version} (${p.buildNumber})') : null);
   }
 
@@ -174,7 +176,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 'Each title remembers scroll or swipe on its own. Manhwa, manhua and webtoons start in vertical scroll; manga start in swipe. Press and hold while reading to show the controls.',
               ),
               _section('Storage'),
-              ListTile(title: const Text('Page cache'), trailing: Text(_cacheBytes == null ? '…' : _bytes(_cacheBytes!))),
+              ListTile(title: const Text('Page cache'), subtitle: const Text('Kept under 2 GB; oldest pages are removed first'), trailing: Text(_cacheBytes == null ? '…' : _bytes(_cacheBytes!))),
               ListTile(
                 title: const Text('Clear page cache', style: TextStyle(color: Colors.red)),
                 onTap: () async {
@@ -185,10 +187,11 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               ListTile(
                 title: const Text('Downloads'),
+                subtitle: Text(_downloadBytes == null ? '…' : _bytes(_downloadBytes!)),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DownloadsPage())),
               ),
-              _footer('Downloaded chapters are separate and are kept until you delete them in Downloads.'),
+              _footer('Downloaded chapters are separate from the page cache and are kept until you delete them in Downloads (automatic ones are cleaned up once read).'),
               _section('Account'),
               ListTile(
                 title: const Text('Account and sync'),
@@ -539,6 +542,18 @@ class DownloadsPage extends StatelessWidget {
           ),
           body: ListView(
             children: [
+              if (ids.isNotEmpty)
+                FutureBuilder<int>(
+                  key: ValueKey(downloads.downloaded.values.fold<int>(0, (a, b) => a + b.length)),
+                  future: downloads.diskUsage(),
+                  builder: (context, snap) => Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: Text(
+                      snap.hasData ? 'Using ${_SettingsPageState._bytes(snap.data!)} on this device' : 'Counting…',
+                      style: TextStyle(color: Theme.of(context).colorScheme.outline),
+                    ),
+                  ),
+                ),
               if (downloads.queue.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
