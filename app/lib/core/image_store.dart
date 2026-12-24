@@ -111,7 +111,7 @@ class ImageStore {
 
   /// Keeps the page cache under [maxBytes] by deleting the oldest files first. Runs on a
   /// background isolate and does nothing while the reader is open.
-  Future<void> trim({int maxBytes = 2 << 30}) async {
+  Future<void> trim({int maxBytes = 500 << 20}) async {
     if (readerOpen) return;
     final dir = (await _cacheDir()).path;
     try {

@@ -176,7 +176,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 'Each title remembers scroll or swipe on its own. Manhwa, manhua and webtoons start in vertical scroll; manga start in swipe. Press and hold while reading to show the controls.',
               ),
               _section('Storage'),
-              ListTile(title: const Text('Page cache'), subtitle: const Text('Kept under 2 GB; oldest pages are removed first'), trailing: Text(_cacheBytes == null ? '…' : _bytes(_cacheBytes!))),
+              ListTile(title: const Text('Page cache'), subtitle: const Text('Kept under 500 MB; oldest pages are removed first'), trailing: Text(_cacheBytes == null ? '…' : _bytes(_cacheBytes!))),
               ListTile(
                 title: const Text('Clear page cache', style: TextStyle(color: Colors.red)),
                 onTap: () async {
