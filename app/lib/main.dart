@@ -8,6 +8,7 @@ import 'core/kv.dart';
 import 'services/feedback.dart';
 import 'services/backup.dart';
 import 'services/history_store.dart';
+import 'core/image_store.dart';
 import 'services/library_jobs.dart';
 import 'services/library_store.dart';
 import 'services/manual_import.dart';
@@ -46,6 +47,8 @@ Future<void> main() async {
   );
   await DownloadManager.instance.init();
   Backup.start();
+  DownloadManager.instance.sweep(LibraryStore.instance);
+  ImageStore.instance.trim();
   Sync.instance.start();
   runApp(const MioApp());
 }
@@ -103,6 +106,8 @@ class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       LibraryUpdater.instance.checkIfStale();
+      DownloadManager.instance.sweep(LibraryStore.instance);
+      ImageStore.instance.trim();
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
       LibraryStore.instance.save();
       HistoryStore.instance.save();

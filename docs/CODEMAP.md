@@ -17,7 +17,7 @@ Mio Manga is a manga reader for iPad (SideStore sideload) and Android (Obtainium
 | Game controller (iPad) | `ios/Runner/GamepadBridge.swift` (GameController -> EventChannel `mio/gamepad`), `core/gamepad.dart` (rotation calibration), `ui/settings/controller_page.dart`, handlers `_onPad` in `reader_page.dart` | `Gamepad`, `PadEvent` |
 | Series page | `ui/series_page.dart` (status, notes, cover picker/freeze, mark all read/unread) | `SeriesPage`, `LinkSourceSheet` (swap or link a source) |
 | Library / updates | `services/library_store.dart`, `services/library_jobs.dart`, `services/updates_view.dart`, `ui/library_page.dart`, `ui/updates_page.dart` | `LibraryStore`, `AppSettings`, `LibraryUpdater`, `GenreLookup`, `UpdateSection` |
-| Downloads | `services/library_jobs.dart`, `ui/settings_page.dart` (`DownloadsPage`) | `DownloadManager`, `DownloadJob` |
+| Downloads | `services/library_jobs.dart`, `ui/settings_page.dart` (`DownloadsPage` = series list with covers; `DownloadedSeriesPage` = chapters with select/delete). Automatic downloads are swept after reading (`sweep`); `ImageStore.trim` caps the page cache at 500 MB | `DownloadManager`, `DownloadJob` |
 | Authors | `ui/author_page.dart`, `AuthorWorksModel` in `library_jobs.dart` | `AuthorPage` |
 | Backups | `services/backup.dart`, `ui/settings/backup_page.dart` | `Backup`, `BackupPart`, `BackupSummary`, `ImportMode` |
 | Recommendations | `services/recommendations.dart`, `ui/recommendations_page.dart` | `Recommendations`, `Taste`, `Pick`, `SeedRow`, `SimilarSeries` |
