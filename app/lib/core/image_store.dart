@@ -109,6 +109,42 @@ class ImageStore {
     return total;
   }
 
+  /// Keeps the page cache under [maxBytes] by deleting the oldest files first. Runs on a
+  /// background isolate and does nothing while the reader is open.
+  Future<void> trim({int maxBytes = 500 << 20}) async {
+    if (readerOpen) return;
+    final dir = (await _cacheDir()).path;
+    try {
+      await Isolate.run(() {
+        final files = <(File, int, DateTime)>[];
+        var total = 0;
+        for (final f in Directory(dir).listSync()) {
+          if (f is! File) continue;
+          final st = f.statSync();
+          total += st.size;
+          files.add((f, st.size, st.modified));
+        }
+        if (total <= maxBytes) return;
+        files.sort((a, b) => a.$3.compareTo(b.$3));
+        for (final (f, size, _) in files) {
+          if (total <= maxBytes * 0.9) break;
+          try {
+            f.deleteSync();
+            total -= size;
+          } catch (_) {}
+        }
+      });
+    } catch (_) {}
+  }
+
+  /// Drops one page from the cache (used once a copy sits in Downloads).
+  Future<void> drop(String url) async {
+    if (readerOpen || url.startsWith('/') || url.startsWith('file://')) return;
+    try {
+      await File('${(await _cacheDir()).path}/${_key(url)}').delete();
+    } catch (_) {}
+  }
+
   Future<void> clear() async {
     final dir = await _cacheDir();
     await dir.delete(recursive: true);

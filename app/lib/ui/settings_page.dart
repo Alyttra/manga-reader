@@ -28,6 +28,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   final store = LibraryStore.instance;
   int? _cacheBytes;
+  int? _downloadBytes;
   String _version = '';
 
   static const _languages = [
@@ -39,6 +40,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     ImageStore.instance.diskUsage().then((b) => mounted ? setState(() => _cacheBytes = b) : null);
+    DownloadManager.instance.diskUsage().then((b) => mounted ? setState(() => _downloadBytes = b) : null);
     PackageInfo.fromPlatform().then((p) => mounted ? setState(() => _version = '${p.version} (${p.buildNumber})') : null);
   }
 
@@ -174,7 +176,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 'Each title remembers scroll or swipe on its own. Manhwa, manhua and webtoons start in vertical scroll; manga start in swipe. Press and hold while reading to show the controls.',
               ),
               _section('Storage'),
-              ListTile(title: const Text('Page cache'), trailing: Text(_cacheBytes == null ? '…' : _bytes(_cacheBytes!))),
+              ListTile(title: const Text('Page cache'), subtitle: const Text('Kept under 500 MB; oldest pages are removed first'), trailing: Text(_cacheBytes == null ? '…' : _bytes(_cacheBytes!))),
               ListTile(
                 title: const Text('Clear page cache', style: TextStyle(color: Colors.red)),
                 onTap: () async {
@@ -185,10 +187,11 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               ListTile(
                 title: const Text('Downloads'),
+                subtitle: Text(_downloadBytes == null ? '…' : _bytes(_downloadBytes!)),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DownloadsPage())),
               ),
-              _footer('Downloaded chapters are separate and are kept until you delete them in Downloads.'),
+              _footer('Downloaded chapters are separate from the page cache and are kept until you delete them in Downloads (automatic ones are cleaned up once read).'),
               _section('Account'),
               ListTile(
                 title: const Text('Account and sync'),
@@ -506,28 +509,117 @@ class SiteBrowserPage extends StatelessWidget {
   }
 }
 
-class DownloadsPage extends StatelessWidget {
+String _chapterLabel(String key) => double.tryParse(key) != null ? 'Chapter $key' : key;
+int _chapterOrder(String a, String b) =>
+    (double.tryParse(a) ?? double.infinity).compareTo(double.tryParse(b) ?? double.infinity);
+
+/// One row per downloaded series (cover, title, chapter count). Tap to manage its chapters, or use
+/// Select to delete whole series at once.
+class DownloadsPage extends StatefulWidget {
   const DownloadsPage({super.key});
 
   @override
+  State<DownloadsPage> createState() => _DownloadsPageState();
+}
+
+class _DownloadsPageState extends State<DownloadsPage> {
+  final downloads = DownloadManager.instance;
+  final store = LibraryStore.instance;
+  bool _selecting = false;
+  final Set<String> _picked = {};
+
+  @override
   Widget build(BuildContext context) {
-    final downloads = DownloadManager.instance;
-    final store = LibraryStore.instance;
     return ListenableBuilder(
       listenable: downloads,
       builder: (context, _) {
         final ids = downloads.downloaded.entries.where((e) => e.value.isNotEmpty).map((e) => e.key).toList()
-          ..sort((a, b) => (downloads.titles[a] ?? a).compareTo(downloads.titles[b] ?? b));
+          ..sort((a, b) => (store.series[a]?.title ?? downloads.titles[a] ?? a).compareTo(store.series[b]?.title ?? downloads.titles[b] ?? b));
+        _picked.removeWhere((id) => !ids.contains(id));
+        final cs = Theme.of(context).colorScheme;
         return Scaffold(
-          appBar: AppBar(title: const Text('Downloads')),
+          appBar: AppBar(
+            title: Text(_selecting ? '${_picked.length} selected' : 'Downloads'),
+            actions: [
+              if (ids.isNotEmpty)
+                TextButton(
+                  onPressed: () => setState(() {
+                    _selecting = !_selecting;
+                    _picked.clear();
+                  }),
+                  child: Text(_selecting ? 'Done' : 'Select'),
+                ),
+              if (!_selecting)
+                TextButton(
+                  onPressed: () async {
+                    final n = [for (final id in ids) ...downloads.readDeletable(store, id)].length;
+                    if (n == 0) {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No read chapters to delete (the 2 latest read are kept).')));
+                      return;
+                    }
+                    if (await confirm(context, 'Delete $n read chapters?', message: 'The 2 latest read chapters of each title are kept for context.', action: 'Delete read', destructive: true)) {
+                      downloads.deleteRead(store);
+                    }
+                  },
+                  child: const Text('Delete read'),
+                ),
+            ],
+          ),
+          bottomNavigationBar: _selecting
+              ? Material(
+                  elevation: 8,
+                  child: SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Row(
+                        children: [
+                          TextButton(
+                            onPressed: () => setState(() => _picked.length == ids.length ? _picked.clear() : _picked.addAll(ids)),
+                            child: Text(_picked.length == ids.length ? 'Clear' : 'Select all'),
+                          ),
+                          const Spacer(),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                            onPressed: _picked.isEmpty
+                                ? null
+                                : () async {
+                                    final n = _picked.length;
+                                    if (await confirm(context, 'Delete downloads of $n series?', message: 'Every downloaded chapter of the selected series is removed.', action: 'Delete', destructive: true)) {
+                                      for (final id in _picked.toList()) {
+                                        await downloads.deleteAll(id);
+                                      }
+                                      if (mounted) setState(_picked.clear);
+                                    }
+                                  },
+                            icon: const Icon(Icons.delete_outline),
+                            label: Text('Delete (${_picked.length})'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              : null,
           body: ListView(
             children: [
+              if (ids.isNotEmpty)
+                FutureBuilder<int>(
+                  key: ValueKey(downloads.downloaded.values.fold<int>(0, (a, b) => a + b.length)),
+                  future: downloads.diskUsage(),
+                  builder: (context, snap) => Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Text(
+                      snap.hasData ? '${ids.length} series · using ${_SettingsPageState._bytes(snap.data!)} on this device' : 'Counting…',
+                      style: TextStyle(color: cs.outline),
+                    ),
+                  ),
+                ),
               if (downloads.queue.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                   child: Text('Downloading (${downloads.queue.length} in queue)', style: const TextStyle(fontWeight: FontWeight.w600)),
                 ),
-              for (final j in downloads.queue)
+              for (final j in downloads.queue.take(5))
                 ListTile(
                   title: Text('${j.seriesTitle} · ${j.chapter.displayTitle}', maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: j.error != null
@@ -542,41 +634,162 @@ class DownloadsPage extends StatelessWidget {
                     ],
                   ),
                 ),
+              if (downloads.queue.length > 5)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text('…and ${downloads.queue.length - 5} more', style: TextStyle(color: cs.outline)),
+                ),
               if (ids.isEmpty && downloads.queue.isEmpty)
                 const EmptyState(
                   icon: Icons.download_outlined,
                   title: 'No downloads',
                   message: 'Tap the download icon next to a chapter, or turn on Download ahead in Settings.',
                 ),
-              for (final id in ids) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 8, 0),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(store.series[id]?.title ?? downloads.titles[id] ?? id, style: const TextStyle(fontWeight: FontWeight.w600)),
-                      ),
-                      TextButton(
-                        onPressed: () async {
-                          if (await confirm(context, 'Delete all downloads of this title?', action: 'Delete all', destructive: true)) {
-                            downloads.deleteAll(id);
-                          }
-                        },
-                        child: const Text('Delete all', style: TextStyle(color: Colors.red)),
-                      ),
-                    ],
-                  ),
-                ),
-                for (final key in (downloads.downloaded[id]!.toList()
-                  ..sort((a, b) => (double.tryParse(a) ?? double.infinity).compareTo(double.tryParse(b) ?? double.infinity))))
-                  ListTile(
-                    dense: true,
-                    title: Text(double.tryParse(key) != null ? 'Chapter $key' : key),
-                    trailing: IconButton(icon: const Icon(Icons.delete_outline), onPressed: () => downloads.delete(id, key)),
-                  ),
-              ],
+              for (final id in ids) _seriesRow(id, cs),
             ],
           ),
+        );
+      },
+    );
+  }
+
+  Widget _seriesRow(String id, ColorScheme cs) {
+    final s = store.series[id];
+    final count = downloads.downloaded[id]?.length ?? 0;
+    final read = downloads.readDeletable(store, id).length;
+    final picked = _picked.contains(id);
+    return ListTile(
+      selected: _selecting && picked,
+      leading: _selecting
+          ? Checkbox(value: picked, onChanged: (_) => setState(() => picked ? _picked.remove(id) : _picked.add(id)))
+          : SizedBox(width: 44, height: 62, child: CoverImage(url: s?.coverUrl, source: s?.coverSource, radius: 4)),
+      title: Text(s?.title ?? downloads.titles[id] ?? id, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: Text('$count chapter${count == 1 ? '' : 's'} downloaded${read > 0 ? ' · $read read' : ''}'),
+      trailing: _selecting ? null : const Icon(Icons.chevron_right),
+      onTap: _selecting
+          ? () => setState(() => picked ? _picked.remove(id) : _picked.add(id))
+          : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DownloadedSeriesPage(seriesId: id))),
+      onLongPress: _selecting
+          ? null
+          : () => setState(() {
+              _selecting = true;
+              _picked.add(id);
+            }),
+    );
+  }
+}
+
+/// The downloaded chapters of one series: tick any number and delete them, or use the quick picks.
+class DownloadedSeriesPage extends StatefulWidget {
+  const DownloadedSeriesPage({super.key, required this.seriesId});
+  final String seriesId;
+
+  @override
+  State<DownloadedSeriesPage> createState() => _DownloadedSeriesPageState();
+}
+
+class _DownloadedSeriesPageState extends State<DownloadedSeriesPage> {
+  final downloads = DownloadManager.instance;
+  final store = LibraryStore.instance;
+  final Set<String> _picked = {};
+  int? _anchor;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: downloads,
+      builder: (context, _) {
+        final id = widget.seriesId;
+        final s = store.series[id];
+        final keys = (downloads.downloaded[id] ?? <String>{}).toList()..sort(_chapterOrder);
+        _picked.removeWhere((k) => !keys.contains(k));
+        final cs = Theme.of(context).colorScheme;
+        bool isRead(String k) => s?.readChapters.contains(k) ?? false;
+        void select(bool Function(String) test) => setState(() {
+              _picked
+                ..clear()
+                ..addAll(keys.where(test));
+            });
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(_picked.isEmpty ? (s?.title ?? downloads.titles[id] ?? 'Downloads') : '${_picked.length} selected', maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          bottomNavigationBar: Material(
+            elevation: 8,
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          ActionChip(label: const Text('All'), onPressed: () => select((_) => true)),
+                          const SizedBox(width: 6),
+                          ActionChip(label: const Text('Read'), onPressed: () => select(isRead)),
+                          const SizedBox(width: 6),
+                          ActionChip(label: const Text('Clear'), onPressed: () => setState(_picked.clear)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                        onPressed: _picked.isEmpty
+                            ? null
+                            : () async {
+                                final n = _picked.length;
+                                if (await confirm(context, 'Delete $n downloaded chapters?', message: 'They can be downloaded again later.', action: 'Delete', destructive: true)) {
+                                  for (final k in _picked.toList()) {
+                                    await downloads.delete(id, k);
+                                  }
+                                  if (mounted) setState(_picked.clear);
+                                }
+                              },
+                        icon: const Icon(Icons.delete_outline),
+                        label: Text('Delete (${_picked.length})'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          body: keys.isEmpty
+              ? const EmptyState(icon: Icons.download_outlined, title: 'No downloads', message: 'Nothing downloaded for this title.')
+              : ListView.builder(
+                  itemCount: keys.length,
+                  itemBuilder: (context, i) {
+                    final k = keys[i];
+                    final picked = _picked.contains(k);
+                    return CheckboxListTile(
+                      dense: true,
+                      value: picked,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: Text(_chapterLabel(k), style: TextStyle(color: isRead(k) ? cs.outline : null)),
+                      subtitle: isRead(k) ? const Text('Read') : null,
+                      onChanged: (_) => setState(() {
+                        picked ? _picked.remove(k) : _picked.add(k);
+                        _anchor = i;
+                      }),
+                      secondary: GestureDetector(
+                        // Long-press the right side to pick everything from the last tapped chapter to here.
+                        onLongPress: () => setState(() {
+                          final a = _anchor ?? i;
+                          for (var x = a < i ? a : i; x <= (a < i ? i : a); x++) {
+                            _picked.add(keys[x]);
+                          }
+                          _anchor = i;
+                        }),
+                        child: const Icon(Icons.linear_scale, size: 20),
+                      ),
+                    );
+                  },
+                ),
         );
       },
     );

@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -307,6 +308,73 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
+  /// Housekeeping for automatic downloads only (download-ahead and "Download unread"); chapters you
+  /// picked by hand are never touched. A read chapter goes 3 days after the later of "downloaded" and
+  /// "first seen as read", so the context chapters fetched for a trip are not removed at once. When a
+  /// title is fully caught up its read automatic chapters go after 1 day instead.
+  Future<void> sweep(LibraryStore store, {DateTime? now}) async {
+    final t = now ?? DateTime.now();
+    for (final id in autoKeys.keys.toList()) {
+      final s = store.series[id];
+      if (s == null) continue;
+      final caughtUp = s.chapterCount > 0 && s.unreadCount == 0;
+      final limit = caughtUp ? const Duration(days: 1) : const Duration(days: 3);
+      for (final key in (autoKeys[id] ?? <String>{}).toList()) {
+        if (!s.readChapters.contains(key)) continue;
+        try {
+          final dir = _dir(id, key).path;
+          final readFile = File('$dir/.readat');
+          if (!await readFile.exists()) {
+            await readFile.writeAsString('${t.millisecondsSinceEpoch}');
+            continue;
+          }
+          final readAt = DateTime.fromMillisecondsSinceEpoch(int.tryParse(await readFile.readAsString()) ?? t.millisecondsSinceEpoch);
+          final downloadedAt = await File('$dir/.auto').lastModified();
+          final base = readAt.isAfter(downloadedAt) ? readAt : downloadedAt;
+          if (t.difference(base) >= limit) await delete(id, key);
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// Downloaded chapters of [seriesId] that are read, minus the two latest (kept for context).
+  List<String> readDeletable(LibraryStore store, String seriesId) {
+    final s = store.series[seriesId];
+    final keys = downloaded[seriesId];
+    if (s == null || keys == null) return [];
+    double n(String k) => double.tryParse(k) ?? double.infinity;
+    final read = keys.where(s.readChapters.contains).toList()..sort((a, b) => n(a).compareTo(n(b)));
+    return read.length <= 2 ? [] : read.sublist(0, read.length - 2);
+  }
+
+  /// Deletes read downloads for one title (or all), sparing the two latest read chapters of each.
+  Future<int> deleteRead(LibraryStore store, {String? seriesId}) async {
+    var count = 0;
+    for (final id in seriesId != null ? [seriesId] : downloaded.keys.toList()) {
+      for (final k in readDeletable(store, id)) {
+        await delete(id, k);
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /// Bytes used by all downloads (counted on a background isolate).
+  Future<int> diskUsage() async {
+    final root = _root.path;
+    try {
+      return await Isolate.run(() {
+        var total = 0;
+        for (final f in Directory(root).listSync(recursive: true)) {
+          if (f is File) total += f.lengthSync();
+        }
+        return total;
+      });
+    } catch (_) {
+      return 0;
+    }
+  }
+
   Future<void> delete(String seriesId, String key) async {
     autoKeys[seriesId]?.remove(key);
     try {
@@ -379,6 +447,8 @@ class DownloadManager extends ChangeNotifier {
             // reader already fetched is simply copied from the cache.
             final cached = await ImageStore.instance.file(page.url, headers: page.headers);
             await File(cached).copy(dest);
+            // The Downloads copy is the one the reader uses; keeping the cache copy too doubles the space.
+            await ImageStore.instance.drop(page.url);
             saved = true;
           } catch (e) {
             lastError = e;
