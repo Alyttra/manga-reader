@@ -141,6 +141,44 @@ void main() {
     expect(m.single.sources, ['a', 'b']);
   });
 
+  test('two sites that both split 6 still join the third site\'s whole 6', () {
+    final m = run({
+      'a': [ch('a', 5), ch('a', 6), ch('a', 7)],
+      'b': [ch('b', 5), ch('b', 6.1), ch('b', 6.2), ch('b', 7)],
+      'c': [ch('c', 6.1), ch('c', 6.2)],
+    });
+    expect(m.map((c) => c.key), ['5', '6', '7']);
+    expect(m[1].sources, containsAll(['a', 'b', 'c']));
+  });
+
+  test('a real 6.1 + 6.2 on a site that also has 6 is not joined elsewhere', () {
+    final m = run({
+      'a': [ch('a', 6)],
+      'b': [ch('b', 6), ch('b', 6.1), ch('b', 6.2)],
+      'c': [ch('c', 6.1), ch('c', 6.2)],
+    });
+    expect(m.map((c) => c.key), ['6', '6.1', '6.2']);
+  });
+
+  test('a stray 6.5 next to 6.1 + 6.2 stays its own chapter', () {
+    final m = run({
+      'a': [ch('a', 6)],
+      'b': [ch('b', 6.1), ch('b', 6.2), ch('b', 6.5, title: 'Bonus')],
+    });
+    expect(m.map((c) => c.key), ['6', '6.5']);
+  });
+
+  test('16.5 is one chapter even when only one site calls it a bonus', () {
+    final m = run({
+      'a': [ch('a', 16), ch('a', 16.5), ch('a', 17)],
+      'b': [ch('b', 16), ch('b', 16.5, title: 'Bonus'), ch('b', 17)],
+      'c': [ch('c', 16.5, title: 'Extra chapters')],
+    });
+    expect(m.map((c) => c.key), ['16', '16.5', '17']);
+    expect(m[1].sources.length, 3);
+    expect(m.any((c) => c.uncertain), isFalse);
+  });
+
   test('pinned source still wins', () {
     final lists = {
       'a': [ch('a', 10)],
