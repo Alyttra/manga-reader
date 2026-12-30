@@ -38,7 +38,8 @@ class Pacer {
 
   /// Pushes the next free slot out to [t] (after a 429/503).
   void holdUntil(DateTime t) {
-    if (t.isAfter(_next ?? t)) _next = t;
+    final n = _next;
+    if (n == null || t.isAfter(n)) _next = t;
   }
 
   /// Reserves the next free slot synchronously, so callers queue in order.
