@@ -439,6 +439,12 @@ class DiscoverModel extends ChangeNotifier {
       }
     }
     if (lang == null && haveTags) lang = OriginalLanguage.fromTagKeys(tagSet);
+    // Many sources never tag Long Strip. Korean and Chinese comics, and anything tagged manhwa,
+    // manhua or webtoon, are vertical scrolls, so they count as Long Strip for both filters.
+    if (TagMerger.impliesLongStrip(tagSet, lang)) {
+      tagSet.add('longstrip');
+      haveTags = true;
+    }
 
     // MangaDex's rating always wins. Genres only decide when MangaDex has no entry.
     final ContentRating level;

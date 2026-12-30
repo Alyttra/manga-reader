@@ -172,6 +172,12 @@ class TagMerger {
     'demon': 'demons', 'demons': 'demons', 'videogame': 'videogames', 'videogames': 'videogames', 'game': 'games',
   };
 
+  /// True when a title is almost certainly a vertical scroll even if no source tags it Long Strip.
+  static bool impliesLongStrip(Set<String> keys, OriginalLanguage? lang) =>
+      lang == OriginalLanguage.korean ||
+      lang == OriginalLanguage.chinese ||
+      keys.any(const {'manhwa', 'manhua', 'webtoon', 'webtoons', 'korean', 'chinese'}.contains);
+
   static final Map<String, String> _keyCache = {};
 
   static String key(String name) {
