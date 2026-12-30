@@ -439,9 +439,8 @@ class DiscoverModel extends ChangeNotifier {
       }
     }
     if (lang == null && haveTags) lang = OriginalLanguage.fromTagKeys(tagSet);
-    // Many sources never tag Long Strip. Korean and Chinese comics, and anything tagged manhwa,
-    // manhua or webtoon, are vertical scrolls, so they count as Long Strip for both filters.
-    if (TagMerger.impliesLongStrip(tagSet, lang)) {
+    // Many sources never tag Long Strip but do tag manhwa, manhua or webtoon: count those as Long Strip.
+    if (TagMerger.impliesLongStrip(tagSet)) {
       tagSet.add('longstrip');
       haveTags = true;
     }

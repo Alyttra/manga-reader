@@ -45,9 +45,8 @@ void main() {
   test('tags merge synonyms and rate content', () {
     expect(TagMerger.key('Sci-Fi'), TagMerger.key('Science Fiction'));
     expect(TagMerger.key('Webtoons'), 'longstrip');
-    expect(TagMerger.impliesLongStrip({'manhwa'}, null), isTrue);
-    expect(TagMerger.impliesLongStrip({'action'}, OriginalLanguage.korean), isTrue);
-    expect(TagMerger.impliesLongStrip({'action'}, OriginalLanguage.japanese), isFalse);
+    expect(TagMerger.impliesLongStrip({'manhwa'}), isTrue);
+    expect(TagMerger.impliesLongStrip({'action'}), isFalse);
     expect(ContentRating.fromTagKeys({'action', 'smut'}), ContentRating.pornographic);
     final merged = TagMerger.merge({
       'a': [SourceTag(source: 'a', value: '1', name: 'Sci-Fi')],
