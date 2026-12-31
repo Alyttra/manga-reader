@@ -31,7 +31,7 @@ class ChapterService {
     final src = SourceRegistry.source(id);
     if (src == null) return (true, <SourceManga>[], null);
     try {
-      final list = await SourceStats.instance.timed(id, () => withTimeout(searchTimeout, () => src.search(query)));
+      final list = await SourceStats.instance.timed(id, () => withTimeout(src.isApi ? searchTimeout * 2 : searchTimeout, () => src.search(query)));
       return (true, list, null);
     } catch (e) {
       return (false, <SourceManga>[], describe(e));

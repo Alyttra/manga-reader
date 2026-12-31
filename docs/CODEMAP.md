@@ -9,7 +9,7 @@ Mio Manga is a manga reader for iPad (SideStore sideload) and Android (Obtainium
 | Area | Key files | Main classes |
 |---|---|---|
 | Sources / scrapers | `sources/source.dart` (interface and `SourceRegistry`, one line per site), `sources/engines.dart` (shared engines), `mangadex.dart`, `mangafox.dart`, `weebcentral.dart` | `MangaSource`, `TagBrowsable`, `AuthorSearchable`, `MadaraSource`, `ThemesiaSource`, `Manga18fxSource`, `MangaDexSource` |
-| HTTP / scraping helpers | `core/http.dart`, `core/net.dart` | `Http`, `WebFetcher` (browser-based fetch), `Soup` (HTML parsing), error types |
+| HTTP / scraping helpers | `core/http.dart`, `core/net.dart` | `Http`, `Pacer` (spaces MangaDex calls 500 ms apart; searches go ahead of background lookups), `WebFetcher` (browser-based fetch), `Soup` (HTML parsing), error types |
 | Merging chapters / search | `services/chapter_merge.dart`, `services/chapter_service.dart` | `ChapterMerger` (every chapter a site lists must survive; doubts are recorded; N.1..N.k splits join a whole N on another site, decimals like 16.5 are never split off as extras), `ChapterService`, `ChapterCache`, `SourceStats` |
 | Search + Discover (one screen: name search, tag filters, sort) | `services/tags.dart`, `services/discover_model.dart`, `ui/search_page.dart` | `MergedTag`, `ContentRating`, `OriginalLanguage`, `BrowseSort`, `DiscoverModel` (tri-state tags, presets, "?" uncertain verdicts, minimum chapters, hides Dropped/Completed titles; redraws throttled to 150 ms and the visible list cached per redraw), `TagSheet` |
 | MyAnimeList data | `services/mal.dart` (via Tenrai, Jikan v4 JSON) | `MyAnimeList`, `JikanPacer`, `MalRatings`, `FactsStore` |
@@ -31,7 +31,7 @@ Mio Manga is a manga reader for iPad (SideStore sideload) and Android (Obtainium
 
 User-facing docs: `docs/INSTALL.md` (tester install steps) and `docs/USER_GUIDE.md` (feature tour). Update USER_GUIDE.md when a user-visible feature changes.
 
-Tests (`app/test/`): `chapter_merge_test`, `backup_test`, `recommendations_test`, `source_quality_test`, `updates_view_test`, `core_test`, `app_test`, `page_enhance_test`. Pure logic services are testable; scrapers are not (see Gotchas).
+Tests (`app/test/`): `chapter_merge_test`, `backup_test`, `recommendations_test`, `source_quality_test`, `updates_view_test`, `core_test`, `app_test`, `page_enhance_test`, `pacer_test` (MangaDex request pacing and priority). Pure logic services are testable; scrapers are not (see Gotchas).
 
 ## Data storage
 All in the app documents/support directory (`path_provider`).

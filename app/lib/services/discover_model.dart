@@ -621,7 +621,8 @@ class DiscoverModel extends ChangeNotifier {
           hits = await SourceStats.instance.timed(
             id,
             () => withTimeout(
-              12,
+              // Rate-limited APIs may wait out a 429 before answering; the site shows as loading meanwhile.
+              src.isApi ? 25 : 12,
               () => (src as TagBrowsable).browse(
                 include: plan.$1,
                 exclude: plan.$2,

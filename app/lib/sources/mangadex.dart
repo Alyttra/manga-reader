@@ -23,7 +23,8 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
   @override
   Map<String, String> get imageHeaders => headers;
 
-  static Future<Map<String, dynamic>> getJson(Uri url) async => (await Http.json(url, headers: headers)) as Map<String, dynamic>;
+  static Future<Map<String, dynamic>> getJson(Uri url, {bool background = false}) async =>
+      (await Http.json(url, headers: headers, background: background)) as Map<String, dynamic>;
 
   /// Every cover MangaDex has for a title (one per volume or edition): (volume, image URL).
   static Future<List<(String?, String)>> covers(String ref) async {
@@ -229,7 +230,7 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
         ('order[readableAt]', 'desc'),
         for (final r in allRatings) ('contentRating[]', r),
       ];
-      final json = await getJson(Http.url('$api/chapter', q));
+      final json = await getJson(Http.url('$api/chapter', q), background: true);
       final found = <String>{};
       for (final c in (json['data'] as List)) {
         for (final r in (c['relationships'] as List? ?? [])) {
@@ -255,7 +256,10 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
       while (next < ids.length) {
         final id = ids[next++];
         try {
-          final json = await getJson(Http.url('$api/manga/$id/aggregate', [('translatedLanguage[]', SourceConfig.language)]));
+          final json = await getJson(
+            Http.url('$api/manga/$id/aggregate', [('translatedLanguage[]', SourceConfig.language)]),
+            background: true,
+          );
           final numbers = <String>{};
           var listed = 0;
           final vols = json['volumes'];
