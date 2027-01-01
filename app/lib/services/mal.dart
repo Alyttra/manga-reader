@@ -480,7 +480,7 @@ class FactsStore extends ChangeNotifier {
       ];
       final list = await withTimeout(
         12,
-        () => Http.json(Http.url('https://api.mangadex.org/manga', q), headers: {'User-Agent': 'MioManga/0.3'}, background: true),
+        () => Http.json(Http.url('https://api.mangadex.org/manga', q), headers: {'User-Agent': 'MioManga/0.3'}, tier: 2),
       ) as Map;
       for (final m in (list['data'] as List)) {
         final a = m['attributes'] as Map;

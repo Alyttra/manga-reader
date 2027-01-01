@@ -549,7 +549,16 @@ class TitleMatcher {
   static final _alnum = RegExp(r'[\p{L}\p{N}]', unicode: true);
 
   /// Lower-cased, accents and full-width forms folded, letters and digits only.
+  static final Map<String, String> _normalized = {};
+
   static String normalize(String s) {
+    final hit = _normalized[s];
+    if (hit != null) return hit;
+    if (_normalized.length > 50000) _normalized.clear();
+    return _normalized[s] = _normalizeUncached(s);
+  }
+
+  static String _normalizeUncached(String s) {
     final out = StringBuffer();
     for (final r in s.toLowerCase().runes) {
       var c = r;

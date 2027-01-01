@@ -114,6 +114,17 @@ class DiscoverModel extends ChangeNotifier {
   Future<void>? _tagTask;
 
   final List<SearchResult> _found = [];
+
+  /// Results from the previous search that still pass the current filters. They stay on screen
+  /// while the new search loads, so changing tags never wipes the grid.
+  List<SearchResult> _carry = [];
+
+  /// What the current results were loaded for (see [_signature]); an unchanged one needs no new search.
+  String? _sig;
+  String? _carrySig;
+
+  /// A source that failed is left alone until then, so scrolling can't hammer a struggling site.
+  final Map<SourceID, DateTime> _cooldown = {};
   final Map<String, Set<String>> _listedTags = {};
   final Map<String, Set<String>> _serverTags = {};
 
@@ -334,12 +345,30 @@ class DiscoverModel extends ChangeNotifier {
     final settings = LibraryStore.instance.settings;
     final hideSaved = settings.hideDropped || settings.hideCompleted || settings.hideReading;
     var checking = 0;
-    for (final r in _found) {
+    final byTitle = hideSaved ? _savedByTitle() : const <String, ReadStatus>{};
+    final all = <SearchResult>[..._found];
+    if (_carry.isNotEmpty) {
+      // Earlier results go first so the grid doesn't shuffle; a title found again is shown once.
+      final foundIds = {for (final r in _found) for (final l in r.links) l.id};
+      all.insertAll(0, [
+        for (final r in _carry)
+          if (!r.links.any((l) => foundIds.contains(l.id))) r,
+      ]);
+    }
+    for (final r in all) {
       final a = _assess(r);
       if (a.$1 == _Verdict.checking) checking++;
       if (a.$1 != _Verdict.show) continue;
       if (hideSaved) {
-        final st = LibraryStore.instance.statusOf(r.links);
+        // Matched by link, then by title: a title saved from one site must be hidden the moment
+        // another site lists it, not only once the saved site's copy arrives and joins it.
+        var st = LibraryStore.instance.statusOf(r.links);
+        if (st == null) {
+          for (final k in TitleMatcher.keys(r.allTitles)) {
+            st = byTitle[k];
+            if (st != null) break;
+          }
+        }
         if ((st == ReadStatus.dropped && settings.hideDropped) || (st == ReadStatus.completed && settings.hideCompleted) ||
             (st == ReadStatus.reading && settings.hideReading)) {
           continue;
@@ -364,6 +393,19 @@ class DiscoverModel extends ChangeNotifier {
         final c = scores[b]!.compareTo(scores[a]!);
         return c != 0 ? c : order[a]!.compareTo(order[b]!);
       });
+    }
+    return out;
+  }
+
+  /// Normalised titles of saved series that have a reading status, for hiding them by name.
+  Map<String, ReadStatus> _savedByTitle() {
+    final out = <String, ReadStatus>{};
+    for (final s in LibraryStore.instance.series.values) {
+      final st = s.readStatus;
+      if (st == null) continue;
+      for (final k in TitleMatcher.keys([s.title, ...s.altTitles, for (final l in s.links) ...l.allTitles])) {
+        out.putIfAbsent(k, () => st);
+      }
     }
     return out;
   }
@@ -400,9 +442,10 @@ class DiscoverModel extends ChangeNotifier {
 
     // "Has chapters": a title only MangaDex carries must have readable chapters there.
     if (hasChaptersOnly && mdLinks.length == r.links.length) {
+      // Only a title MangaDex is known to have no readable chapters for is hidden; one not
+      // checked yet (or that couldn't be checked) is shown.
       final id = mdLinks.first.ref;
-      if (!_mdChecked.contains(id)) return (_Verdict.checking, null, const []);
-      if (!_mdReadable.contains(id)) return (_Verdict.hide, null, const []);
+      if (_mdChecked.contains(id) && !_mdReadable.contains(id)) return (_Verdict.hide, null, const []);
     }
 
     // "Minimum chapters": counted on the MangaDex copy. Titles with no MangaDex copy can't be counted.
@@ -439,6 +482,11 @@ class DiscoverModel extends ChangeNotifier {
       }
     }
     if (lang == null && haveTags) lang = OriginalLanguage.fromTagKeys(tagSet);
+    // Many sources never tag Long Strip but do tag manhwa, manhua or webtoon: count those as Long Strip.
+    if (TagMerger.impliesLongStrip(tagSet)) {
+      tagSet.add('longstrip');
+      haveTags = true;
+    }
 
     // MangaDex's rating always wins. Genres only decide when MangaDex has no entry.
     final ContentRating level;
@@ -485,17 +533,86 @@ class DiscoverModel extends ChangeNotifier {
 
   // ---- Browsing ----
 
-  Future<void> reload(List<SourceID> sources, Set<ContentRating> allowed) async {
+  @visibleForTesting
+  void debugSeed(List<SearchResult> results) {
+    _found
+      ..clear()
+      ..addAll(results);
+    _visibleCache = null;
+    _checkingCache = null;
+  }
+
+  @visibleForTesting
+  void debugMarkChecked({required Set<String> checked, required Set<String> readable}) {
+    _mdChecked.addAll(checked);
+    _mdReadable.addAll(readable);
+    _visibleCache = null;
+  }
+
+  @visibleForTesting
+  void debugReloadCounts() => _countCache = null;
+
+  @visibleForTesting
+  int? debugSavedCount(String id) => _savedCount(id);
+
+  @visibleForTesting
+  int get debugGeneration => _generation;
+
+  /// Everything that decides what the sites are asked for. Closing the tag sheet with this
+  /// unchanged keeps the results already loaded. Filters applied on this side (chapter
+  /// counts, saved-title hiding, "has chapters") are left out: they re-filter what is loaded.
+  @visibleForTesting
+  String signatureFor(List<SourceID> sources, Set<ContentRating> allowed) {
+    final r = ratings.intersection(allowed);
+    final rs = [for (final x in (r.isEmpty ? allowed : r)) x.name]..sort();
+    final ls = [for (final x in languages) x.name]..sort();
+    return [
+      sources.join(','),
+      (include.toList()..sort()).join(','),
+      (exclude.toList()..sort()).join(','),
+      rs.join(','),
+      languages.length < OriginalLanguage.values.length ? ls.join(',') : '-',
+      sort == BrowseSort.rating ? BrowseSort.popular.name : sort.name,
+      query.trim(),
+    ].join('|');
+  }
+
+  /// Same sites, sort and name search: results from before can be kept while the new search loads.
+  String _carryKey(List<SourceID> sources) =>
+      '${sources.join(',')}|${sort == BrowseSort.rating ? BrowseSort.popular.name : sort.name}|${query.trim()}';
+
+  Future<void> reload(List<SourceID> sources, Set<ContentRating> allowed, {bool force = false}) async {
+    final sig = signatureFor(sources, allowed);
+    if (!force && loadedOnce && sig == _sig) {
+      // Nothing the sites care about changed: keep what is loaded, just re-check it.
+      _sources = sources;
+      _allowed = allowed;
+      if (hasChaptersOnly) {
+        _checkReadable([for (final r in _found) for (final l in r.links) if (l.source == 'mangadex') l.ref], _generation);
+      }
+      _checkCounts([for (final r in _found) for (final l in r.links) if (l.source == 'mangadex') l.ref], _generation);
+      _lookUpUnknowns();
+      notifyListeners();
+      return;
+    }
+    final carryKey = _carryKey(sources);
+    _carry = !force && loadedOnce && carryKey == _carrySig ? [..._found, ..._carry] : [];
+    _carrySig = carryKey;
+    _sig = sig;
     final gen = ++_generation;
     _sources = sources;
     _allowed = allowed;
     _found.clear();
-    _listedTags.clear();
-    _serverTags.clear();
-    _mdChecked.clear();
-    _mdReadable.clear();
-    _mdCounts.clear();
-    _mdCountChecked.clear();
+    if (_carry.isEmpty) {
+      // Nothing carried over: forget what was learned about the old results.
+      _listedTags.clear();
+      _serverTags.clear();
+      _mdChecked.clear();
+      _mdReadable.clear();
+      _mdCounts.clear();
+      _mdCountChecked.clear();
+    }
+    _cooldown.clear();
     waitingOn = {};
     FactsStore.instance.clearQueue();
     failures = {};
@@ -603,7 +720,10 @@ class DiscoverModel extends ChangeNotifier {
   }
 
   Future<void> _loadSources(int gen) async {
-    final active = _sources.where((id) => _plans.containsKey(id) && !_exhausted.contains(id)).toList();
+    final now = DateTime.now();
+    final active = _sources
+        .where((id) => _plans.containsKey(id) && !_exhausted.contains(id) && !(_cooldown[id]?.isAfter(now) ?? false))
+        .toList();
     final ratingNames = [for (final r in (effectiveRatings.toList()..sort((a, b) => a.index - b.index))) r.name];
     final languageCodes = _needLanguage && !languages.contains(OriginalLanguage.other)
         ? [for (final l in languages) ...l.mangaDexCodes]
@@ -617,33 +737,40 @@ class DiscoverModel extends ChangeNotifier {
         final src = SourceRegistry.source(id)!;
         List<BrowseHit>? hits;
         String? error;
-        try {
-          hits = await SourceStats.instance.timed(
-            id,
-            () => withTimeout(
-              // Rate-limited APIs may wait out a 429 before answering; the site shows as loading meanwhile.
-              src.isApi ? 25 : 12,
-              () => (src as TagBrowsable).browse(
-                include: plan.$1,
-                exclude: plan.$2,
-                sort: sort == BrowseSort.rating ? BrowseSort.popular : sort,
-                page: page,
-                ratings: ratingNames,
-                languages: languageCodes,
+        // One quiet retry before giving up on a page: a slow or busy answer is usually gone a moment later.
+        for (var attempt = 0; attempt < (src.isApi ? 2 : 1) && hits == null; attempt++) {
+          try {
+            hits = await SourceStats.instance.timed(
+              id,
+              () => withTimeout(
+                // Rate-limited APIs may wait out a 429 before answering; the site shows as loading meanwhile.
+                src.isApi ? 25 : 12,
+                () => (src as TagBrowsable).browse(
+                  include: plan.$1,
+                  exclude: plan.$2,
+                  sort: sort == BrowseSort.rating ? BrowseSort.popular : sort,
+                  page: page,
+                  ratings: ratingNames,
+                  languages: languageCodes,
+                ),
               ),
-            ),
-          );
-        } catch (e) {
-          error = describe(e);
+            );
+          } catch (e) {
+            error = describe(e);
+            if (gen != _generation) return;
+            if (attempt == 0) await Future.delayed(const Duration(seconds: 1));
+          }
         }
         if (gen != _generation) return;
         waitingOn.remove(id);
         if (hits == null) {
+          // Not exhausted: the same page is tried again on the next scroll or tap, after a pause.
           failures[id] = error ?? 'Failed';
-          _exhausted.add(id);
+          _cooldown[id] = DateTime.now().add(const Duration(seconds: 8));
           notifyListeners();
           return;
         }
+        failures.remove(id);
         _pages[id] = page;
         final seenHere = _seen.putIfAbsent(id, () => {});
         final fresh = hits.where((h) => seenHere.add(h.manga.ref)).toList();
@@ -668,26 +795,91 @@ class DiscoverModel extends ChangeNotifier {
     hasMore = _sources.any((id) => _plans.containsKey(id) && !_exhausted.contains(id));
   }
 
-  Future<void> _checkReadable(List<String> ids, int gen) async {
-    try {
-      final ok = await MangaDexSource.readableIds(ids);
-      if (gen != _generation) return;
-      _mdReadable.addAll(ok);
-    } catch (_) {
-      // Can't check right now: show them rather than hide everything.
-      if (gen != _generation) return;
-      _mdReadable.addAll(ids);
-    }
+  /// "Has chapters" never hides a MangaDex title on a guess. MangaDex's own search already
+  /// lists only titles with chapters in the reading language, and its chapter list can't be
+  /// asked about many titles at once (a request for several returns an error), so nothing is
+  /// known to be unreadable and every title counts as checked.
+  Future<void> _checkReadable(List<String> all, int gen) async {
+    final ids = [for (final id in all) if (!_mdChecked.contains(id)) id];
+    if (ids.isEmpty) return;
+    _mdReadable.addAll(ids);
     _mdChecked.addAll(ids);
     notifyListeners();
+  }
+
+  // Chapter counts are kept on the device: a title only gains chapters, so a count that already
+  // meets the minimum stays good. One below it is trusted for two days, then asked again.
+  static const _countsKey = 'mdChapterCounts.v1';
+  static const _countMaxAge = Duration(days: 2);
+  Map<String, List<int>>? _countCache;
+
+  Map<String, List<int>> get _counts => _countCache ??= _loadCounts();
+
+  static Map<String, List<int>> _loadCounts() {
+    final raw = KV.get<Map>(_countsKey);
+    final out = <String, List<int>>{};
+    if (raw == null) return out;
+    raw.forEach((k, v) {
+      if (v is List && v.length == 2 && v[0] is int && v[1] is int) out['$k'] = [v[0] as int, v[1] as int];
+    });
+    return out;
+  }
+
+  /// The saved count for [id] if it can be trusted for the current minimum.
+  int? _savedCount(String id) {
+    final e = _counts[id];
+    if (e == null) return null;
+    if (e[0] >= minChapters) return e[0];
+    final age = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(e[1]));
+    return age < _countMaxAge ? e[0] : null;
+  }
+
+  void _saveCounts() {
+    final c = _counts;
+    if (c.length > 6000) {
+      final oldest = c.entries.toList()..sort((a, b) => a.value[1].compareTo(b.value[1]));
+      for (final e in oldest.take(c.length - 5000)) {
+        c.remove(e.key);
+      }
+    }
+    KV.set(_countsKey, c);
   }
 
   /// Counts chapters for MangaDex titles, only while a minimum-chapters filter is on.
   Future<void> _checkCounts(List<String> ids, int gen) async {
     if (minChapters <= 0) return;
-    final todo = [for (final id in ids) if (!_mdCountChecked.contains(id)) id];
+    final todo = <String>[];
+    var fromSaved = false;
+    for (final id in ids) {
+      if (_mdCountChecked.contains(id)) continue;
+      final saved = _savedCount(id);
+      if (saved != null) {
+        _mdCounts[id] = saved;
+        _mdCountChecked.add(id);
+        fromSaved = true;
+      } else {
+        todo.add(id);
+      }
+    }
+    if (fromSaved) notifyListeners();
     if (todo.isEmpty) return;
-    final counts = await MangaDexSource.chapterCounts(todo);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    // Each title is settled as soon as it is counted, so the list fills in while the rest are asked.
+    final counts = await MangaDexSource.chapterCounts(
+      todo,
+      minimum: minChapters,
+      onCount: (id, n) {
+        _counts[id] = [n, now];
+        if (gen != _generation) return;
+        _mdCounts[id] = n;
+        _mdCountChecked.add(id);
+        notifyListeners();
+      },
+    );
+    for (final e in counts.entries) {
+      _counts[e.key] = [e.value, now];
+    }
+    _saveCounts();
     if (gen != _generation) return;
     _mdCounts.addAll(counts);
     _mdCountChecked.addAll(todo);
