@@ -31,7 +31,7 @@ Mio Manga is a manga reader for iPad (SideStore sideload) and Android (Obtainium
 
 User-facing docs: `docs/INSTALL.md` (tester install steps) and `docs/USER_GUIDE.md` (feature tour). Update USER_GUIDE.md when a user-visible feature changes.
 
-Tests (`app/test/`): `chapter_merge_test`, `backup_test`, `recommendations_test`, `source_quality_test`, `updates_view_test`, `core_test`, `app_test`, `page_enhance_test`, `pacer_test` (MangaDex request pacing and priority). Pure logic services are testable; scrapers are not (see Gotchas).
+Tests (`app/test/`): `chapter_merge_test`, `backup_test`, `recommendations_test`, `source_quality_test`, `updates_view_test`, `core_test`, `app_test`, `page_enhance_test`, `discover_reload_test` (closing the tag sheet keeps results), `pacer_test` (MangaDex request pacing and priority). Pure logic services are testable; scrapers are not (see Gotchas).
 
 ## Data storage
 All in the app documents/support directory (`path_provider`).

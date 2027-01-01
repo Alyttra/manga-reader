@@ -20,9 +20,11 @@ class SearchPage extends StatefulWidget {
   @override
   State<SearchPage> createState() => _SearchPageState();
 
-  static void reload() {
+  /// Starts a search for the current filters. If nothing the sites care about changed since the
+  /// results on screen were loaded, they are kept ([force] loads them again, as pull-to-refresh does).
+  static void reload({bool force = false}) {
     final st = LibraryStore.instance.settings;
-    DiscoverModel.instance.reload(st.enabledOrder, st.allowedRatings);
+    DiscoverModel.instance.reload(st.enabledOrder, st.allowedRatings, force: force);
   }
 }
 
@@ -146,7 +148,7 @@ class _SearchPageState extends State<SearchPage> {
           final visible = model.visible;
           final count = visible.length;
           return RefreshIndicator(
-            onRefresh: () async => SearchPage.reload(),
+            onRefresh: () async => SearchPage.reload(force: true),
             child: NotificationListener<ScrollNotification>(
               onNotification: (n) {
                 _scrollActivity(n);

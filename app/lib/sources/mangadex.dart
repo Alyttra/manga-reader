@@ -220,7 +220,9 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
   static Future<Set<String>> readableIds(List<String> ids) async {
     final readable = <String>{};
     var remaining = ids.toSet();
+    var capped = false;
     for (var round = 0; round < 8 && remaining.isNotEmpty; round++) {
+      capped = round == 7;
       final q = <(String, String)>[
         for (final id in remaining) ('manga[]', id),
         ('translatedLanguage[]', SourceConfig.language),
@@ -230,7 +232,7 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
         ('order[readableAt]', 'desc'),
         for (final r in allRatings) ('contentRating[]', r),
       ];
-      final json = await getJson(Http.url('$api/chapter', q), background: true);
+      final json = await getJson(Http.url('$api/chapter', q));
       final found = <String>{};
       for (final c in (json['data'] as List)) {
         for (final r in (c['relationships'] as List? ?? [])) {
@@ -238,11 +240,20 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
         }
       }
       final fresh = found.intersection(remaining);
-      if (fresh.isEmpty) break;
+      if (fresh.isEmpty) {
+        capped = false;
+        break;
+      }
       readable.addAll(fresh);
       remaining = remaining.difference(fresh);
-      if ((json['data'] as List).length < 100) break;
+      if ((json['data'] as List).length < 100) {
+        capped = false;
+        break;
+      }
     }
+    // Out of rounds with titles still unasked about: the busiest series fill each answer, so an
+    // older title may simply never have come up. Don't call it unreadable on that evidence.
+    if (capped) readable.addAll(remaining);
     return readable;
   }
 

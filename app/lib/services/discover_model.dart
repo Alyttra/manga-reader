@@ -114,6 +114,17 @@ class DiscoverModel extends ChangeNotifier {
   Future<void>? _tagTask;
 
   final List<SearchResult> _found = [];
+
+  /// Results from the previous search that still pass the current filters. They stay on screen
+  /// while the new search loads, so changing tags never wipes the grid.
+  List<SearchResult> _carry = [];
+
+  /// What the current results were loaded for (see [_signature]); an unchanged one needs no new search.
+  String? _sig;
+  String? _carrySig;
+
+  /// A source that failed is left alone until then, so scrolling can't hammer a struggling site.
+  final Map<SourceID, DateTime> _cooldown = {};
   final Map<String, Set<String>> _listedTags = {};
   final Map<String, Set<String>> _serverTags = {};
 
@@ -334,7 +345,16 @@ class DiscoverModel extends ChangeNotifier {
     final settings = LibraryStore.instance.settings;
     final hideSaved = settings.hideDropped || settings.hideCompleted || settings.hideReading;
     var checking = 0;
-    for (final r in _found) {
+    final all = <SearchResult>[..._found];
+    if (_carry.isNotEmpty) {
+      // Earlier results go first so the grid doesn't shuffle; a title found again is shown once.
+      final foundIds = {for (final r in _found) for (final l in r.links) l.id};
+      all.insertAll(0, [
+        for (final r in _carry)
+          if (!r.links.any((l) => foundIds.contains(l.id))) r,
+      ]);
+    }
+    for (final r in all) {
       final a = _assess(r);
       if (a.$1 == _Verdict.checking) checking++;
       if (a.$1 != _Verdict.show) continue;
@@ -490,17 +510,73 @@ class DiscoverModel extends ChangeNotifier {
 
   // ---- Browsing ----
 
-  Future<void> reload(List<SourceID> sources, Set<ContentRating> allowed) async {
+  @visibleForTesting
+  void debugSeed(List<SearchResult> results) {
+    _found
+      ..clear()
+      ..addAll(results);
+    _visibleCache = null;
+    _checkingCache = null;
+  }
+
+  @visibleForTesting
+  int get debugGeneration => _generation;
+
+  /// Everything that decides what the sites are asked for. Closing the tag sheet with this
+  /// unchanged keeps the results already loaded. Filters applied on this side (chapter
+  /// counts, saved-title hiding, "has chapters") are left out: they re-filter what is loaded.
+  @visibleForTesting
+  String signatureFor(List<SourceID> sources, Set<ContentRating> allowed) {
+    final r = ratings.intersection(allowed);
+    final rs = [for (final x in (r.isEmpty ? allowed : r)) x.name]..sort();
+    final ls = [for (final x in languages) x.name]..sort();
+    return [
+      sources.join(','),
+      (include.toList()..sort()).join(','),
+      (exclude.toList()..sort()).join(','),
+      rs.join(','),
+      languages.length < OriginalLanguage.values.length ? ls.join(',') : '-',
+      sort == BrowseSort.rating ? BrowseSort.popular.name : sort.name,
+      query.trim(),
+    ].join('|');
+  }
+
+  /// Same sites, sort and name search: results from before can be kept while the new search loads.
+  String _carryKey(List<SourceID> sources) =>
+      '${sources.join(',')}|${sort == BrowseSort.rating ? BrowseSort.popular.name : sort.name}|${query.trim()}';
+
+  Future<void> reload(List<SourceID> sources, Set<ContentRating> allowed, {bool force = false}) async {
+    final sig = signatureFor(sources, allowed);
+    if (!force && loadedOnce && sig == _sig) {
+      // Nothing the sites care about changed: keep what is loaded, just re-check it.
+      _sources = sources;
+      _allowed = allowed;
+      if (hasChaptersOnly) {
+        _checkReadable([for (final r in _found) for (final l in r.links) if (l.source == 'mangadex') l.ref], _generation);
+      }
+      _checkCounts([for (final r in _found) for (final l in r.links) if (l.source == 'mangadex') l.ref], _generation);
+      _lookUpUnknowns();
+      notifyListeners();
+      return;
+    }
+    final carryKey = _carryKey(sources);
+    _carry = !force && loadedOnce && carryKey == _carrySig ? [..._found, ..._carry] : [];
+    _carrySig = carryKey;
+    _sig = sig;
     final gen = ++_generation;
     _sources = sources;
     _allowed = allowed;
     _found.clear();
-    _listedTags.clear();
-    _serverTags.clear();
-    _mdChecked.clear();
-    _mdReadable.clear();
-    _mdCounts.clear();
-    _mdCountChecked.clear();
+    if (_carry.isEmpty) {
+      // Nothing carried over: forget what was learned about the old results.
+      _listedTags.clear();
+      _serverTags.clear();
+      _mdChecked.clear();
+      _mdReadable.clear();
+      _mdCounts.clear();
+      _mdCountChecked.clear();
+    }
+    _cooldown.clear();
     waitingOn = {};
     FactsStore.instance.clearQueue();
     failures = {};
@@ -608,7 +684,10 @@ class DiscoverModel extends ChangeNotifier {
   }
 
   Future<void> _loadSources(int gen) async {
-    final active = _sources.where((id) => _plans.containsKey(id) && !_exhausted.contains(id)).toList();
+    final now = DateTime.now();
+    final active = _sources
+        .where((id) => _plans.containsKey(id) && !_exhausted.contains(id) && !(_cooldown[id]?.isAfter(now) ?? false))
+        .toList();
     final ratingNames = [for (final r in (effectiveRatings.toList()..sort((a, b) => a.index - b.index))) r.name];
     final languageCodes = _needLanguage && !languages.contains(OriginalLanguage.other)
         ? [for (final l in languages) ...l.mangaDexCodes]
@@ -622,33 +701,40 @@ class DiscoverModel extends ChangeNotifier {
         final src = SourceRegistry.source(id)!;
         List<BrowseHit>? hits;
         String? error;
-        try {
-          hits = await SourceStats.instance.timed(
-            id,
-            () => withTimeout(
-              // Rate-limited APIs may wait out a 429 before answering; the site shows as loading meanwhile.
-              src.isApi ? 25 : 12,
-              () => (src as TagBrowsable).browse(
-                include: plan.$1,
-                exclude: plan.$2,
-                sort: sort == BrowseSort.rating ? BrowseSort.popular : sort,
-                page: page,
-                ratings: ratingNames,
-                languages: languageCodes,
+        // One quiet retry before giving up on a page: a slow or busy answer is usually gone a moment later.
+        for (var attempt = 0; attempt < (src.isApi ? 2 : 1) && hits == null; attempt++) {
+          try {
+            hits = await SourceStats.instance.timed(
+              id,
+              () => withTimeout(
+                // Rate-limited APIs may wait out a 429 before answering; the site shows as loading meanwhile.
+                src.isApi ? 25 : 12,
+                () => (src as TagBrowsable).browse(
+                  include: plan.$1,
+                  exclude: plan.$2,
+                  sort: sort == BrowseSort.rating ? BrowseSort.popular : sort,
+                  page: page,
+                  ratings: ratingNames,
+                  languages: languageCodes,
+                ),
               ),
-            ),
-          );
-        } catch (e) {
-          error = describe(e);
+            );
+          } catch (e) {
+            error = describe(e);
+            if (gen != _generation) return;
+            if (attempt == 0) await Future.delayed(const Duration(seconds: 1));
+          }
         }
         if (gen != _generation) return;
         waitingOn.remove(id);
         if (hits == null) {
+          // Not exhausted: the same page is tried again on the next scroll or tap, after a pause.
           failures[id] = error ?? 'Failed';
-          _exhausted.add(id);
+          _cooldown[id] = DateTime.now().add(const Duration(seconds: 8));
           notifyListeners();
           return;
         }
+        failures.remove(id);
         _pages[id] = page;
         final seenHere = _seen.putIfAbsent(id, () => {});
         final fresh = hits.where((h) => seenHere.add(h.manga.ref)).toList();
@@ -673,7 +759,9 @@ class DiscoverModel extends ChangeNotifier {
     hasMore = _sources.any((id) => _plans.containsKey(id) && !_exhausted.contains(id));
   }
 
-  Future<void> _checkReadable(List<String> ids, int gen) async {
+  Future<void> _checkReadable(List<String> all, int gen) async {
+    final ids = [for (final id in all) if (!_mdChecked.contains(id)) id];
+    if (ids.isEmpty) return;
     try {
       final ok = await MangaDexSource.readableIds(ids);
       if (gen != _generation) return;
