@@ -23,6 +23,53 @@ class HttpStatusError implements Exception {
   }
 }
 
+/// Spaces out requests to one rate-limited host, in three tiers. Tier 0 (a search or page of
+/// results the user is waiting on) goes at once. Tier 1 (work that decides what those results
+/// show, such as chapter counts) waits only while a tier 0 request is pending. Tier 2
+/// (background lookups) waits while anything above it is pending.
+class Pacer {
+  Pacer(this.gap, {DateTime Function()? clock}) : _now = clock ?? DateTime.now;
+  final Duration gap;
+  final DateTime Function() _now;
+  DateTime? _next;
+  final List<int> _pending = [0, 0, 0];
+
+  int pending(int tier) => _pending[tier];
+  void begin(int tier) => _pending[tier]++;
+  void end(int tier) => _pending[tier]--;
+
+  /// Pushes the next free slot out to [t] (after a 429/503).
+  void holdUntil(DateTime t) {
+    final n = _next;
+    if (n == null || t.isAfter(n)) _next = t;
+  }
+
+  /// Reserves the next free slot synchronously, so callers queue in order.
+  Duration reserve() {
+    final now = _now();
+    var at = _next ?? now;
+    if (at.isBefore(now)) at = now;
+    _next = at.add(gap);
+    return at.difference(now);
+  }
+
+  bool _blocked(int tier) {
+    for (var t = 0; t < tier; t++) {
+      if (_pending[t] > 0) return true;
+    }
+    return false;
+  }
+
+  Future<void> slot({int tier = 0}) async {
+    // Yield to anything more urgent that is waiting.
+    while (_blocked(tier)) {
+      await Future.delayed(const Duration(milliseconds: 100));
+    }
+    final wait = reserve();
+    if (wait > Duration.zero) await Future.delayed(wait);
+  }
+}
+
 class HostNotFound implements Exception {
   HostNotFound(this.host);
   final String host;
@@ -67,20 +114,13 @@ class Http {
   static final http.Client _client = http.Client();
 
   /// API hosts with strict rate limits: requests are spaced out and 429/503 are retried.
-  static const _pacedHosts = {'api.mangadex.org': Duration(milliseconds: 500)};
-  static final Map<String, DateTime> _nextSlot = {};
+  static const _pacedHosts = {'api.mangadex.org': Duration(milliseconds: 300)};
+  static final Map<String, Pacer> _pacers = {};
   static bool isPaced(String host) => _pacedHosts.containsKey(host);
 
-  /// Reserves the next free slot for [host] (synchronously, so callers queue in order).
-  static Future<void> _pace(String host) {
+  static Pacer? _pacer(String host) {
     final gap = _pacedHosts[host];
-    if (gap == null) return Future.value();
-    final now = DateTime.now();
-    var at = _nextSlot[host] ?? now;
-    if (at.isBefore(now)) at = now;
-    _nextSlot[host] = at.add(gap);
-    final wait = at.difference(now);
-    return wait > Duration.zero ? Future.delayed(wait) : Future.value();
+    return gap == null ? null : _pacers.putIfAbsent(host, () => Pacer(gap));
   }
 
   /// host -> cookie name -> value
@@ -121,18 +161,26 @@ class Http {
     String method = 'GET',
     String? body,
     Map<String, String> headers = const {},
+    int tier = 0,
   }) async {
-    for (var attempt = 0;; attempt++) {
-      await _pace(url.host);
-      try {
-        return await _sendOnce(url, method: method, body: body, headers: headers);
-      } on HttpStatusError catch (e) {
-        if (!isPaced(url.host) || (e.status != 429 && e.status != 503) || attempt >= 3) rethrow;
-        final wait = e.retryAfter ?? Duration(seconds: 1 << attempt);
-        final until = DateTime.now().add(wait);
-        if (until.isAfter(_nextSlot[url.host] ?? until)) _nextSlot[url.host] = until;
-        await Future.delayed(wait);
+    final pacer = _pacer(url.host);
+    if (pacer == null) return _sendOnce(url, method: method, body: body, headers: headers);
+    // A request the user is waiting on goes ahead of less urgent ones (see [Pacer]).
+    pacer.begin(tier);
+    try {
+      for (var attempt = 0;; attempt++) {
+        await pacer.slot(tier: tier);
+        try {
+          return await _sendOnce(url, method: method, body: body, headers: headers);
+        } on HttpStatusError catch (e) {
+          if ((e.status != 429 && e.status != 503) || attempt >= 3) rethrow;
+          final wait = e.retryAfter ?? Duration(seconds: 1 << attempt);
+          pacer.holdUntil(DateTime.now().add(wait));
+          await Future.delayed(wait);
+        }
       }
+    } finally {
+      pacer.end(tier);
     }
   }
 
@@ -170,13 +218,19 @@ class Http {
     return res;
   }
 
-  static Future<String> string(Uri url, {String method = 'GET', String? body, Map<String, String> headers = const {}}) async {
-    final res = await send(url, method: method, body: body, headers: headers);
+  static Future<String> string(
+    Uri url, {
+    String method = 'GET',
+    String? body,
+    Map<String, String> headers = const {},
+    int tier = 0,
+  }) async {
+    final res = await send(url, method: method, body: body, headers: headers, tier: tier);
     return utf8.decode(res.bodyBytes, allowMalformed: true);
   }
 
-  static Future<dynamic> json(Uri url, {Map<String, String> headers = const {}}) async =>
-      jsonDecode(await string(url, headers: headers));
+  static Future<dynamic> json(Uri url, {Map<String, String> headers = const {}, int tier = 0}) async =>
+      jsonDecode(await string(url, headers: headers, tier: tier));
 
   /// Fetches and parses a page. A GET the site blocks (403/503/429) is retried in a hidden
   /// web view, which can pass browser checks on its own.

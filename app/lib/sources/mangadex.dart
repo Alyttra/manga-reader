@@ -23,7 +23,8 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
   @override
   Map<String, String> get imageHeaders => headers;
 
-  static Future<Map<String, dynamic>> getJson(Uri url) async => (await Http.json(url, headers: headers)) as Map<String, dynamic>;
+  static Future<Map<String, dynamic>> getJson(Uri url, {int tier = 0}) async =>
+      (await Http.json(url, headers: headers, tier: tier)) as Map<String, dynamic>;
 
   /// Every cover MangaDex has for a title (one per volume or edition): (volume, image URL).
   static Future<List<(String?, String)>> covers(String ref) async {
@@ -213,64 +214,67 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
     return [for (final m in (json['data'] as List)) BrowseHit(toManga(m as Map), tagNames(m))];
   }
 
-  /// Which of [ids] have at least one chapter in the reading language readable on MangaDex
-  /// itself. MangaDex's own "has chapters" also counts link-only chapters (e.g. MANGA Plus),
-  /// which can't be read here. Never cached: always asked live.
-  static Future<Set<String>> readableIds(List<String> ids) async {
-    final readable = <String>{};
-    var remaining = ids.toSet();
-    for (var round = 0; round < 8 && remaining.isNotEmpty; round++) {
-      final q = <(String, String)>[
-        for (final id in remaining) ('manga[]', id),
-        ('translatedLanguage[]', SourceConfig.language),
-        ('includeExternalUrl', '0'),
-        ('includeEmptyPages', '0'),
-        ('limit', '100'),
-        ('order[readableAt]', 'desc'),
-        for (final r in allRatings) ('contentRating[]', r),
-      ];
-      final json = await getJson(Http.url('$api/chapter', q));
-      final found = <String>{};
-      for (final c in (json['data'] as List)) {
-        for (final r in (c['relationships'] as List? ?? [])) {
-          if (r['type'] == 'manga') found.add(r['id'] as String);
-        }
-      }
-      final fresh = found.intersection(remaining);
-      if (fresh.isEmpty) break;
-      readable.addAll(fresh);
-      remaining = remaining.difference(fresh);
-      if ((json['data'] as List).length < 100) break;
-    }
-    return readable;
-  }
-
-  /// How many distinct chapters each of [ids] has in the reading language (from MangaDex's
-  /// aggregate, which counts each chapter number once however many groups posted it).
+  /// How many chapters each of [ids] has in the reading language. One small request per title
+  /// (the chapter list with limit 1, whose `total` is the count; under 1 KB, where the full
+  /// chapter list can run to 30 KB). That total also counts a chapter once per group that
+  /// posted it, so it can only be too high: below [minimum] the title is certainly short and
+  /// is settled at once, well above it is settled at once too, and only a close call is
+  /// counted exactly, from MangaDex's aggregate (each chapter number once).
   /// A title whose lookup fails is left out of the answer.
-  static Future<Map<String, int>> chapterCounts(List<String> ids) async {
+  ///
+  /// [onCount] is called as each title is counted, so results can appear one by one. These
+  /// lookups decide what the user sees, so they rank above background work, but below the
+  /// search itself: a page of results is never held up behind them.
+  static Future<Map<String, int>> chapterCounts(
+    List<String> ids, {
+    int minimum = 0,
+    void Function(String id, int count)? onCount,
+  }) async {
     final out = <String, int>{};
     var next = 0;
     Future<void> worker() async {
       while (next < ids.length) {
         final id = ids[next++];
         try {
-          final json = await getJson(Http.url('$api/manga/$id/aggregate', [('translatedLanguage[]', SourceConfig.language)]));
-          final numbers = <String>{};
-          var listed = 0;
-          final vols = json['volumes'];
-          for (final v in (vols is Map ? vols.values : (vols as List? ?? const []))) {
-            final ch = (v as Map)['chapters'];
-            if (ch is Map) numbers.addAll(ch.keys.cast<String>());
-            if (ch is List) listed += ch.length;
+          final feed = await getJson(
+            Http.url('$api/manga/$id/feed', [
+              ('limit', '1'),
+              ('translatedLanguage[]', SourceConfig.language),
+              ('includeExternalUrl', '0'),
+              for (final r in allRatings) ('contentRating[]', r),
+            ]),
+            tier: 1,
+          );
+          final total = (feed['total'] as num?)?.toInt();
+          if (total != null && (total < minimum || total * 2 >= minimum * 3)) {
+            out[id] = total;
+          } else {
+            out[id] = await _aggregateCount(id);
           }
-          out[id] = numbers.length + listed;
+          onCount?.call(id, out[id]!);
         } catch (_) {}
       }
     }
 
     await Future.wait([for (var i = 0; i < 3; i++) worker()]);
     return out;
+  }
+
+  /// Distinct chapter numbers for one title, from MangaDex's aggregate.
+  static Future<int> _aggregateCount(String id) async {
+    final json = await getJson(
+      Http.url('$api/manga/$id/aggregate', [('translatedLanguage[]', SourceConfig.language)]),
+      tier: 1,
+    );
+    final numbers = <String>{};
+    var listed = 0;
+    final vols = json['volumes'];
+    for (final v in (vols is Map ? vols.values : (vols as List? ?? const []))) {
+      final ch = (v as Map)['chapters'];
+      if (ch is Map) numbers.addAll(ch.keys.cast<String>());
+      if (ch is List) listed += ch.length;
+    }
+    return numbers.length + listed;
   }
 
   // ---- Works by author ----
