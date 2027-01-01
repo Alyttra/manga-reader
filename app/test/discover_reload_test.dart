@@ -6,6 +6,7 @@ import 'package:mangareader/models/models.dart';
 import 'package:mangareader/services/chapter_service.dart';
 import 'package:mangareader/services/discover_model.dart';
 import 'package:mangareader/services/library_store.dart';
+import 'package:mangareader/services/tags.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
@@ -80,6 +81,15 @@ void main() {
     ]);
     expect(model.visible.map((s) => s.result.title), ['Alpha']);
     saved.readStatus = null;
+  });
+
+  test('"has chapters" hides only titles known to have none; unchecked titles show', () {
+    LibraryStore.instance.settings.hasChaptersOnly = true;
+    addTearDown(() => LibraryStore.instance.settings.hasChaptersOnly = false);
+    model.debugSeed([_result('a', 'Alpha'), _result('b', 'Beta')]);
+    expect(model.visible.map((s) => s.result.title), ['Alpha', 'Beta']);
+    model.debugMarkChecked(checked: {'a', 'b'}, readable: {'a'});
+    expect(model.visible.map((s) => s.result.title), ['Alpha']);
   });
 
   test('the signature ignores tag order and filters applied on this side', () {

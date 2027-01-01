@@ -442,9 +442,10 @@ class DiscoverModel extends ChangeNotifier {
 
     // "Has chapters": a title only MangaDex carries must have readable chapters there.
     if (hasChaptersOnly && mdLinks.length == r.links.length) {
+      // Only a title MangaDex is known to have no readable chapters for is hidden; one not
+      // checked yet (or that couldn't be checked) is shown.
       final id = mdLinks.first.ref;
-      if (!_mdChecked.contains(id)) return (_Verdict.checking, null, const []);
-      if (!_mdReadable.contains(id)) return (_Verdict.hide, null, const []);
+      if (_mdChecked.contains(id) && !_mdReadable.contains(id)) return (_Verdict.hide, null, const []);
     }
 
     // "Minimum chapters": counted on the MangaDex copy. Titles with no MangaDex copy can't be counted.
@@ -539,6 +540,13 @@ class DiscoverModel extends ChangeNotifier {
       ..addAll(results);
     _visibleCache = null;
     _checkingCache = null;
+  }
+
+  @visibleForTesting
+  void debugMarkChecked({required Set<String> checked, required Set<String> readable}) {
+    _mdChecked.addAll(checked);
+    _mdReadable.addAll(readable);
+    _visibleCache = null;
   }
 
   @visibleForTesting
