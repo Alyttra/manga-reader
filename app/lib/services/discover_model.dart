@@ -789,18 +789,14 @@ class DiscoverModel extends ChangeNotifier {
     hasMore = _sources.any((id) => _plans.containsKey(id) && !_exhausted.contains(id));
   }
 
+  /// "Has chapters" never hides a MangaDex title on a guess. MangaDex's own search already
+  /// lists only titles with chapters in the reading language, and its chapter list can't be
+  /// asked about many titles at once (a request for several returns an error), so nothing is
+  /// known to be unreadable and every title counts as checked.
   Future<void> _checkReadable(List<String> all, int gen) async {
     final ids = [for (final id in all) if (!_mdChecked.contains(id)) id];
     if (ids.isEmpty) return;
-    try {
-      final ok = await MangaDexSource.readableIds(ids);
-      if (gen != _generation) return;
-      _mdReadable.addAll(ok);
-    } catch (_) {
-      // Can't check right now: show them rather than hide everything.
-      if (gen != _generation) return;
-      _mdReadable.addAll(ids);
-    }
+    _mdReadable.addAll(ids);
     _mdChecked.addAll(ids);
     notifyListeners();
   }
@@ -810,7 +806,16 @@ class DiscoverModel extends ChangeNotifier {
     if (minChapters <= 0) return;
     final todo = [for (final id in ids) if (!_mdCountChecked.contains(id)) id];
     if (todo.isEmpty) return;
-    final counts = await MangaDexSource.chapterCounts(todo);
+    // Each title is settled as soon as it is counted, so the list fills in while the rest are asked.
+    final counts = await MangaDexSource.chapterCounts(
+      todo,
+      onCount: (id, n) {
+        if (gen != _generation) return;
+        _mdCounts[id] = n;
+        _mdCountChecked.add(id);
+        notifyListeners();
+      },
+    );
     if (gen != _generation) return;
     _mdCounts.addAll(counts);
     _mdCountChecked.addAll(todo);

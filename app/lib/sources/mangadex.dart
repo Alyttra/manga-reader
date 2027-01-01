@@ -214,53 +214,12 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
     return [for (final m in (json['data'] as List)) BrowseHit(toManga(m as Map), tagNames(m))];
   }
 
-  /// Which of [ids] have at least one chapter in the reading language readable on MangaDex
-  /// itself. MangaDex's own "has chapters" also counts link-only chapters (e.g. MANGA Plus),
-  /// which can't be read here. Never cached: always asked live.
-  static Future<Set<String>> readableIds(List<String> ids) async {
-    final readable = <String>{};
-    var remaining = ids.toSet();
-    var capped = false;
-    for (var round = 0; round < 8 && remaining.isNotEmpty; round++) {
-      capped = round == 7;
-      final q = <(String, String)>[
-        for (final id in remaining) ('manga[]', id),
-        ('translatedLanguage[]', SourceConfig.language),
-        ('includeExternalUrl', '0'),
-        ('includeEmptyPages', '0'),
-        ('limit', '100'),
-        ('order[readableAt]', 'desc'),
-        for (final r in allRatings) ('contentRating[]', r),
-      ];
-      final json = await getJson(Http.url('$api/chapter', q));
-      final found = <String>{};
-      for (final c in (json['data'] as List)) {
-        for (final r in (c['relationships'] as List? ?? [])) {
-          if (r['type'] == 'manga') found.add(r['id'] as String);
-        }
-      }
-      final fresh = found.intersection(remaining);
-      if (fresh.isEmpty) {
-        capped = false;
-        break;
-      }
-      readable.addAll(fresh);
-      remaining = remaining.difference(fresh);
-      if ((json['data'] as List).length < 100) {
-        capped = false;
-        break;
-      }
-    }
-    // Out of rounds with titles still unasked about: the busiest series fill each answer, so an
-    // older title may simply never have come up. Don't call it unreadable on that evidence.
-    if (capped) readable.addAll(remaining);
-    return readable;
-  }
-
   /// How many distinct chapters each of [ids] has in the reading language (from MangaDex's
   /// aggregate, which counts each chapter number once however many groups posted it).
   /// A title whose lookup fails is left out of the answer.
-  static Future<Map<String, int>> chapterCounts(List<String> ids) async {
+  /// [onCount] is called as each title is counted, so results can appear one by one.
+  /// These lookups gate what the user sees, so they are not background work.
+  static Future<Map<String, int>> chapterCounts(List<String> ids, {void Function(String id, int count)? onCount}) async {
     final out = <String, int>{};
     var next = 0;
     Future<void> worker() async {
@@ -269,7 +228,6 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
         try {
           final json = await getJson(
             Http.url('$api/manga/$id/aggregate', [('translatedLanguage[]', SourceConfig.language)]),
-            background: true,
           );
           final numbers = <String>{};
           var listed = 0;
@@ -280,6 +238,7 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
             if (ch is List) listed += ch.length;
           }
           out[id] = numbers.length + listed;
+          onCount?.call(id, out[id]!);
         } catch (_) {}
       }
     }
