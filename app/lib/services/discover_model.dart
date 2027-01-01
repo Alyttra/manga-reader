@@ -345,6 +345,7 @@ class DiscoverModel extends ChangeNotifier {
     final settings = LibraryStore.instance.settings;
     final hideSaved = settings.hideDropped || settings.hideCompleted || settings.hideReading;
     var checking = 0;
+    final byTitle = hideSaved ? _savedByTitle() : const <String, ReadStatus>{};
     final all = <SearchResult>[..._found];
     if (_carry.isNotEmpty) {
       // Earlier results go first so the grid doesn't shuffle; a title found again is shown once.
@@ -359,7 +360,15 @@ class DiscoverModel extends ChangeNotifier {
       if (a.$1 == _Verdict.checking) checking++;
       if (a.$1 != _Verdict.show) continue;
       if (hideSaved) {
-        final st = LibraryStore.instance.statusOf(r.links);
+        // Matched by link, then by title: a title saved from one site must be hidden the moment
+        // another site lists it, not only once the saved site's copy arrives and joins it.
+        var st = LibraryStore.instance.statusOf(r.links);
+        if (st == null) {
+          for (final k in TitleMatcher.keys(r.allTitles)) {
+            st = byTitle[k];
+            if (st != null) break;
+          }
+        }
         if ((st == ReadStatus.dropped && settings.hideDropped) || (st == ReadStatus.completed && settings.hideCompleted) ||
             (st == ReadStatus.reading && settings.hideReading)) {
           continue;
@@ -384,6 +393,19 @@ class DiscoverModel extends ChangeNotifier {
         final c = scores[b]!.compareTo(scores[a]!);
         return c != 0 ? c : order[a]!.compareTo(order[b]!);
       });
+    }
+    return out;
+  }
+
+  /// Normalised titles of saved series that have a reading status, for hiding them by name.
+  Map<String, ReadStatus> _savedByTitle() {
+    final out = <String, ReadStatus>{};
+    for (final s in LibraryStore.instance.series.values) {
+      final st = s.readStatus;
+      if (st == null) continue;
+      for (final k in TitleMatcher.keys([s.title, ...s.altTitles, for (final l in s.links) ...l.allTitles])) {
+        out.putIfAbsent(k, () => st);
+      }
     }
     return out;
   }

@@ -71,6 +71,17 @@ void main() {
     expect(model.visible, isEmpty);
   });
 
+  test('a title saved as Reading stays hidden when another site lists it, from the first moment', () {
+    final saved = LibraryStore.instance.resolve([SourceManga(source: 'mangadex', ref: 'm1', title: 'Monster Musume no Iru Nichijou')]);
+    saved.readStatus = ReadStatus.reading;
+    model.debugSeed([
+      _result('a', 'Alpha'),
+      SearchResult([SourceManga(source: 'mangafox', ref: 'x9', title: 'Monster Musume no Iru Nichijou')]),
+    ]);
+    expect(model.visible.map((s) => s.result.title), ['Alpha']);
+    saved.readStatus = null;
+  });
+
   test('the signature ignores tag order and filters applied on this side', () {
     model.cycle('action');
     model.cycle('drama');
