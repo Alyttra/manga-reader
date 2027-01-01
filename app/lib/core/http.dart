@@ -23,18 +23,20 @@ class HttpStatusError implements Exception {
   }
 }
 
-/// Spaces out requests to one rate-limited host. Foreground requests reserve the next slot
-/// at once; background ones wait until no foreground request is pending.
+/// Spaces out requests to one rate-limited host, in three tiers. Tier 0 (a search or page of
+/// results the user is waiting on) goes at once. Tier 1 (work that decides what those results
+/// show, such as chapter counts) waits only while a tier 0 request is pending. Tier 2
+/// (background lookups) waits while anything above it is pending.
 class Pacer {
   Pacer(this.gap, {DateTime Function()? clock}) : _now = clock ?? DateTime.now;
   final Duration gap;
   final DateTime Function() _now;
   DateTime? _next;
-  int _foreground = 0;
+  final List<int> _pending = [0, 0, 0];
 
-  int get foregroundPending => _foreground;
-  void foregroundStart() => _foreground++;
-  void foregroundEnd() => _foreground--;
+  int pending(int tier) => _pending[tier];
+  void begin(int tier) => _pending[tier]++;
+  void end(int tier) => _pending[tier]--;
 
   /// Pushes the next free slot out to [t] (after a 429/503).
   void holdUntil(DateTime t) {
@@ -51,12 +53,17 @@ class Pacer {
     return at.difference(now);
   }
 
-  Future<void> slot({bool background = false}) async {
-    if (background) {
-      // Yield to anything the user is waiting on.
-      while (_foreground > 0) {
-        await Future.delayed(const Duration(milliseconds: 100));
-      }
+  bool _blocked(int tier) {
+    for (var t = 0; t < tier; t++) {
+      if (_pending[t] > 0) return true;
+    }
+    return false;
+  }
+
+  Future<void> slot({int tier = 0}) async {
+    // Yield to anything more urgent that is waiting.
+    while (_blocked(tier)) {
+      await Future.delayed(const Duration(milliseconds: 100));
     }
     final wait = reserve();
     if (wait > Duration.zero) await Future.delayed(wait);
@@ -107,7 +114,7 @@ class Http {
   static final http.Client _client = http.Client();
 
   /// API hosts with strict rate limits: requests are spaced out and 429/503 are retried.
-  static const _pacedHosts = {'api.mangadex.org': Duration(milliseconds: 500)};
+  static const _pacedHosts = {'api.mangadex.org': Duration(milliseconds: 400)};
   static final Map<String, Pacer> _pacers = {};
   static bool isPaced(String host) => _pacedHosts.containsKey(host);
 
@@ -154,16 +161,15 @@ class Http {
     String method = 'GET',
     String? body,
     Map<String, String> headers = const {},
-    bool background = false,
+    int tier = 0,
   }) async {
     final pacer = _pacer(url.host);
     if (pacer == null) return _sendOnce(url, method: method, body: body, headers: headers);
-    // Something the user is waiting on (a search, a page of results) goes ahead of background
-    // lookups, which hold back until no such request is waiting.
-    if (!background) pacer.foregroundStart();
+    // A request the user is waiting on goes ahead of less urgent ones (see [Pacer]).
+    pacer.begin(tier);
     try {
       for (var attempt = 0;; attempt++) {
-        await pacer.slot(background: background);
+        await pacer.slot(tier: tier);
         try {
           return await _sendOnce(url, method: method, body: body, headers: headers);
         } on HttpStatusError catch (e) {
@@ -174,7 +180,7 @@ class Http {
         }
       }
     } finally {
-      if (!background) pacer.foregroundEnd();
+      pacer.end(tier);
     }
   }
 
@@ -217,14 +223,14 @@ class Http {
     String method = 'GET',
     String? body,
     Map<String, String> headers = const {},
-    bool background = false,
+    int tier = 0,
   }) async {
-    final res = await send(url, method: method, body: body, headers: headers, background: background);
+    final res = await send(url, method: method, body: body, headers: headers, tier: tier);
     return utf8.decode(res.bodyBytes, allowMalformed: true);
   }
 
-  static Future<dynamic> json(Uri url, {Map<String, String> headers = const {}, bool background = false}) async =>
-      jsonDecode(await string(url, headers: headers, background: background));
+  static Future<dynamic> json(Uri url, {Map<String, String> headers = const {}, int tier = 0}) async =>
+      jsonDecode(await string(url, headers: headers, tier: tier));
 
   /// Fetches and parses a page. A GET the site blocks (403/503/429) is retried in a hidden
   /// web view, which can pass browser checks on its own.

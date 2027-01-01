@@ -23,8 +23,8 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
   @override
   Map<String, String> get imageHeaders => headers;
 
-  static Future<Map<String, dynamic>> getJson(Uri url, {bool background = false}) async =>
-      (await Http.json(url, headers: headers, background: background)) as Map<String, dynamic>;
+  static Future<Map<String, dynamic>> getJson(Uri url, {int tier = 0}) async =>
+      (await Http.json(url, headers: headers, tier: tier)) as Map<String, dynamic>;
 
   /// Every cover MangaDex has for a title (one per volume or edition): (volume, image URL).
   static Future<List<(String?, String)>> covers(String ref) async {
@@ -218,7 +218,8 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
   /// aggregate, which counts each chapter number once however many groups posted it).
   /// A title whose lookup fails is left out of the answer.
   /// [onCount] is called as each title is counted, so results can appear one by one.
-  /// These lookups gate what the user sees, so they are not background work.
+  /// These lookups decide what the user sees, so they rank above background work, but below the
+  /// search itself: a page of results is never held up behind them.
   static Future<Map<String, int>> chapterCounts(List<String> ids, {void Function(String id, int count)? onCount}) async {
     final out = <String, int>{};
     var next = 0;
@@ -228,6 +229,7 @@ class MangaDexSource extends MangaSource implements TagBrowsable, AuthorSearchab
         try {
           final json = await getJson(
             Http.url('$api/manga/$id/aggregate', [('translatedLanguage[]', SourceConfig.language)]),
+            tier: 1,
           );
           final numbers = <String>{};
           var listed = 0;
