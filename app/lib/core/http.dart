@@ -114,7 +114,7 @@ class Http {
   static final http.Client _client = http.Client();
 
   /// API hosts with strict rate limits: requests are spaced out and 429/503 are retried.
-  static const _pacedHosts = {'api.mangadex.org': Duration(milliseconds: 400)};
+  static const _pacedHosts = {'api.mangadex.org': Duration(milliseconds: 300)};
   static final Map<String, Pacer> _pacers = {};
   static bool isPaced(String host) => _pacedHosts.containsKey(host);
 

@@ -867,6 +867,7 @@ class DiscoverModel extends ChangeNotifier {
     // Each title is settled as soon as it is counted, so the list fills in while the rest are asked.
     final counts = await MangaDexSource.chapterCounts(
       todo,
+      minimum: minChapters,
       onCount: (id, n) {
         _counts[id] = [n, now];
         if (gen != _generation) return;
