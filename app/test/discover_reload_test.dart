@@ -92,6 +92,22 @@ void main() {
     expect(model.visible.map((s) => s.result.title), ['Alpha']);
   });
 
+  test('saved chapter counts are used without asking MangaDex, and a low one expires', () async {
+    final t = DateTime.now().millisecondsSinceEpoch;
+    KV.set('mdChapterCounts.v1', {
+      'hi': [45, t - const Duration(days: 30).inMilliseconds], // meets the minimum: good for good
+      'lo': [5, t], // below it, recent
+      'old': [5, t - const Duration(days: 5).inMilliseconds], // below it, stale: asked again
+    });
+    model.debugReloadCounts();
+    model.minChapters = 20;
+    expect(model.debugSavedCount('hi'), 45);
+    expect(model.debugSavedCount('lo'), 5);
+    expect(model.debugSavedCount('old'), isNull);
+    expect(model.debugSavedCount('never-seen'), isNull);
+    model.minChapters = 0;
+  });
+
   test('the signature ignores tag order and filters applied on this side', () {
     model.cycle('action');
     model.cycle('drama');

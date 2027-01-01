@@ -550,6 +550,12 @@ class DiscoverModel extends ChangeNotifier {
   }
 
   @visibleForTesting
+  void debugReloadCounts() => _countCache = null;
+
+  @visibleForTesting
+  int? debugSavedCount(String id) => _savedCount(id);
+
+  @visibleForTesting
   int get debugGeneration => _generation;
 
   /// Everything that decides what the sites are asked for. Closing the tag sheet with this
@@ -801,21 +807,78 @@ class DiscoverModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  // Chapter counts are kept on the device: a title only gains chapters, so a count that already
+  // meets the minimum stays good. One below it is trusted for two days, then asked again.
+  static const _countsKey = 'mdChapterCounts.v1';
+  static const _countMaxAge = Duration(days: 2);
+  Map<String, List<int>>? _countCache;
+
+  Map<String, List<int>> get _counts => _countCache ??= _loadCounts();
+
+  static Map<String, List<int>> _loadCounts() {
+    final raw = KV.get<Map>(_countsKey);
+    final out = <String, List<int>>{};
+    if (raw == null) return out;
+    raw.forEach((k, v) {
+      if (v is List && v.length == 2 && v[0] is int && v[1] is int) out['$k'] = [v[0] as int, v[1] as int];
+    });
+    return out;
+  }
+
+  /// The saved count for [id] if it can be trusted for the current minimum.
+  int? _savedCount(String id) {
+    final e = _counts[id];
+    if (e == null) return null;
+    if (e[0] >= minChapters) return e[0];
+    final age = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(e[1]));
+    return age < _countMaxAge ? e[0] : null;
+  }
+
+  void _saveCounts() {
+    final c = _counts;
+    if (c.length > 6000) {
+      final oldest = c.entries.toList()..sort((a, b) => a.value[1].compareTo(b.value[1]));
+      for (final e in oldest.take(c.length - 5000)) {
+        c.remove(e.key);
+      }
+    }
+    KV.set(_countsKey, c);
+  }
+
   /// Counts chapters for MangaDex titles, only while a minimum-chapters filter is on.
   Future<void> _checkCounts(List<String> ids, int gen) async {
     if (minChapters <= 0) return;
-    final todo = [for (final id in ids) if (!_mdCountChecked.contains(id)) id];
+    final todo = <String>[];
+    var fromSaved = false;
+    for (final id in ids) {
+      if (_mdCountChecked.contains(id)) continue;
+      final saved = _savedCount(id);
+      if (saved != null) {
+        _mdCounts[id] = saved;
+        _mdCountChecked.add(id);
+        fromSaved = true;
+      } else {
+        todo.add(id);
+      }
+    }
+    if (fromSaved) notifyListeners();
     if (todo.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
     // Each title is settled as soon as it is counted, so the list fills in while the rest are asked.
     final counts = await MangaDexSource.chapterCounts(
       todo,
       onCount: (id, n) {
+        _counts[id] = [n, now];
         if (gen != _generation) return;
         _mdCounts[id] = n;
         _mdCountChecked.add(id);
         notifyListeners();
       },
     );
+    for (final e in counts.entries) {
+      _counts[e.key] = [e.value, now];
+    }
+    _saveCounts();
     if (gen != _generation) return;
     _mdCounts.addAll(counts);
     _mdCountChecked.addAll(todo);
